@@ -13,6 +13,7 @@ data class OrderResponse(
     val driverPhoneNumber: String?,
     val driverFullName: String?,
     val driverId: String?,
+    val pendingDriverPhoneNumber: String? = null,
     val status: OrderStatus,
     val deliveryStatus: com.thecode007.turboxpress.entity.DeliveryStatus,
     val driverArrivedAtRestaurantAt: Instant?,

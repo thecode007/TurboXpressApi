@@ -13,6 +13,7 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 
 @Service
@@ -22,12 +23,65 @@ class AnalyticsService(
     private val driverProfileRepository: DriverProfileRepository
 ) {
 
-    fun getAveragePrepareTime(restaurantId: Long, days: Int = 7): AveragePrepareTimeResponse {
+    /**
+     * Resolves the client timezone when [tzOffsetMinutes] is provided, falling back
+     * to the server's system default timezone.
+     */
+    private fun resolveZoneId(tzOffsetMinutes: Int?): ZoneId =
+        tzOffsetMinutes?.takeIf { it in -840..840 }?.let { ZoneOffset.ofTotalSeconds(it * 60) }
+            ?: ZoneId.systemDefault()
+
+    /**
+     * Maps an [Instant] to its TurboXpress shift day (9:00 AM -> 2:00 AM next day;
+     * any timestamp before 9:00 AM belongs to the previous calendar day's shift).
+     */
+    private fun toShiftDate(instant: Instant, zoneId: ZoneId): LocalDate {
+        val zoned = instant.atZone(zoneId)
+        return if (zoned.hour < 9) zoned.toLocalDate().minusDays(1) else zoned.toLocalDate()
+    }
+
+    fun getTodayStats(restaurantId: Long, tzOffsetMinutes: Int? = null): TodayRestaurantStatsResponse {
+        val zoneId = resolveZoneId(tzOffsetMinutes)
+        val currentShiftDay = toShiftDate(Instant.now(), zoneId)
+        val shiftStart = currentShiftDay.atTime(9, 0).atZone(zoneId).toInstant()
+        val shiftEnd = currentShiftDay.plusDays(1).atTime(9, 0).atZone(zoneId).toInstant()
+        val activeSince = shiftStart.minus(30, ChronoUnit.DAYS)
+
+        val todayOrders = orderRepository.findByRestaurantIdAndCreatedAtInWindow(
+            restaurantId = restaurantId,
+            start = shiftStart,
+            end = shiftEnd
+        )
+        val validTodayOrders = todayOrders.filter {
+            it.status != OrderStatus.CANCELLED && it.status != OrderStatus.REJECTED
+        }
+        val todayRevenue = roundTwoDecimals(validTodayOrders.sumOf { it.totalAmount })
+        val completedCount = validTodayOrders.count { it.status == OrderStatus.DELIVERED }
+        val inKitchenCount = orderRepository.countActiveRestaurantOrdersInStatuses(
+            restaurantId = restaurantId,
+            statuses = listOf(OrderStatus.ACCEPTED, OrderStatus.PREPARING),
+            activeSince = activeSince
+        ).toInt()
+
+        return TodayRestaurantStatsResponse(
+            date = currentShiftDay.toString(),
+            todayRevenue = todayRevenue,
+            todayOrdersCount = validTodayOrders.size,
+            inKitchenCount = inKitchenCount,
+            completedCount = completedCount
+        )
+    }
+
+    fun getAveragePrepareTime(
+        restaurantId: Long,
+        days: Int = 7,
+        tzOffsetMinutes: Int? = null
+    ): AveragePrepareTimeResponse {
         val effectiveDays = days.coerceAtLeast(1)
-        val zoneId = ZoneId.systemDefault()
-        val today = LocalDate.now(zoneId)
+        val zoneId = resolveZoneId(tzOffsetMinutes)
+        val today = toShiftDate(Instant.now(), zoneId)
         val startDate = today.minusDays((effectiveDays - 1).toLong())
-        val afterInstant = startDate.atStartOfDay(zoneId).toInstant()
+        val afterInstant = startDate.atTime(9, 0).atZone(zoneId).toInstant()
 
         val orders = orderRepository.findByRestaurantIdAndCreatedAtAfterOrderByCreatedAtAsc(
             restaurantId,
@@ -53,7 +107,7 @@ class AnalyticsService(
             totalMinutes += minutes
             validOrderCount++
 
-            val dateStr = order.createdAt.atZone(zoneId).toLocalDate().toString()
+            val dateStr = toShiftDate(order.createdAt, zoneId).toString()
             dailySums[dateStr] = (dailySums[dateStr] ?: 0.0) + minutes
             dailyCounts[dateStr] = (dailyCounts[dateStr] ?: 0) + 1
         }
@@ -81,12 +135,16 @@ class AnalyticsService(
         )
     }
 
-    fun getOrdersPerDay(restaurantId: Long, days: Int = 30): OrdersPerDayResponse {
+    fun getOrdersPerDay(
+        restaurantId: Long,
+        days: Int = 30,
+        tzOffsetMinutes: Int? = null
+    ): OrdersPerDayResponse {
         val effectiveDays = days.coerceAtLeast(1)
-        val zoneId = ZoneId.systemDefault()
-        val today = LocalDate.now(zoneId)
+        val zoneId = resolveZoneId(tzOffsetMinutes)
+        val today = toShiftDate(Instant.now(), zoneId)
         val startDate = today.minusDays((effectiveDays - 1).toLong())
-        val afterInstant = startDate.atStartOfDay(zoneId).toInstant()
+        val afterInstant = startDate.atTime(9, 0).atZone(zoneId).toInstant()
 
         val orders = orderRepository.findByRestaurantIdAndCreatedAtAfterOrderByCreatedAtAsc(
             restaurantId,
@@ -97,7 +155,7 @@ class AnalyticsService(
 
         for (order in orders) {
             if (order.status == OrderStatus.CANCELLED || order.status == OrderStatus.REJECTED) continue
-            val dateStr = order.createdAt.atZone(zoneId).toLocalDate().toString()
+            val dateStr = toShiftDate(order.createdAt, zoneId).toString()
             dailyCountsMap[dateStr] = (dailyCountsMap[dateStr] ?: 0) + 1
         }
 

@@ -19,15 +19,21 @@ class RestaurantController(
         @org.springframework.security.core.annotation.AuthenticationPrincipal principal: com.thecode007.turboxpress.security.decorator.PermissionDecorator?
     ): ResponseEntity<BaseResponse<List<RestaurantResponse>>> {
         val allRestaurants = restaurantService.getAllRestaurants()
-        val adminTerritoryId = if (principal != null && principal.getRoleNames().any { it in setOf("ADMIN", "SUPPORT", "MANAGER") }) {
-            principal.getTerritoryId()
+        val isStaff = principal != null && principal.getRoleNames().any { it in setOf("ADMIN", "SUPPORT", "MANAGER") }
+        val adminTerritoryId = if (isStaff) {
+            principal?.getTerritoryId()
         } else {
             null
         }
-        val restaurants = if (adminTerritoryId != null) {
+        val territoryFiltered = if (adminTerritoryId != null) {
             allRestaurants.filter { it.territoryId == adminTerritoryId }
         } else {
             allRestaurants
+        }
+        val restaurants = if (!isStaff && principal?.getRoleNames()?.contains("CUSTOMER") == true) {
+            territoryFiltered.filter { it.isActive }
+        } else {
+            territoryFiltered
         }
         return ResponseEntity.ok(BaseResponse.success("Restaurants retrieved successfully", restaurants))
     }
@@ -42,6 +48,34 @@ class RestaurantController(
     fun getMyRestaurant(@org.springframework.security.core.annotation.AuthenticationPrincipal principal: com.thecode007.turboxpress.security.decorator.PermissionDecorator): ResponseEntity<BaseResponse<RestaurantResponse>> {
         val restaurant = restaurantService.getRestaurantByOwner(principal.username)
         return ResponseEntity.ok(BaseResponse.success("Restaurant retrieved successfully", restaurant))
+    }
+
+    @GetMapping("/my/availability")
+    fun getMyRestaurantAvailability(
+        @org.springframework.security.core.annotation.AuthenticationPrincipal principal: com.thecode007.turboxpress.security.decorator.PermissionDecorator
+    ): ResponseEntity<BaseResponse<Boolean>> {
+        val isAvailable = restaurantService.getAvailabilityByOwner(principal.username)
+        return ResponseEntity.ok(BaseResponse.success("Restaurant availability retrieved successfully", isAvailable))
+    }
+
+    @PatchMapping("/my/availability")
+    fun updateMyRestaurantAvailability(
+        @org.springframework.security.core.annotation.AuthenticationPrincipal principal: com.thecode007.turboxpress.security.decorator.PermissionDecorator,
+        @RequestParam isAvailable: Boolean
+    ): ResponseEntity<BaseResponse<RestaurantResponse>> {
+        val updated = restaurantService.updateAvailabilityByOwner(principal.username, isAvailable)
+        val statusMsg = if (isAvailable) "Restaurant is now accepting orders" else "Restaurant orders are now paused"
+        return ResponseEntity.ok(BaseResponse.success(statusMsg, updated))
+    }
+
+    @PutMapping("/my/availability")
+    fun updateMyRestaurantAvailabilityPut(
+        @org.springframework.security.core.annotation.AuthenticationPrincipal principal: com.thecode007.turboxpress.security.decorator.PermissionDecorator,
+        @RequestParam isAvailable: Boolean
+    ): ResponseEntity<BaseResponse<RestaurantResponse>> {
+        val updated = restaurantService.updateAvailabilityByOwner(principal.username, isAvailable)
+        val statusMsg = if (isAvailable) "Restaurant is now accepting orders" else "Restaurant orders are now paused"
+        return ResponseEntity.ok(BaseResponse.success(statusMsg, updated))
     }
 
     @PostMapping
@@ -86,6 +120,34 @@ class MerchantRestaurantController(
     fun getMyRestaurant(@org.springframework.security.core.annotation.AuthenticationPrincipal principal: com.thecode007.turboxpress.security.decorator.PermissionDecorator): ResponseEntity<BaseResponse<RestaurantResponse>> {
         val restaurant = restaurantService.getRestaurantByOwner(principal.username)
         return ResponseEntity.ok(BaseResponse.success("Restaurant retrieved successfully", restaurant))
+    }
+
+    @GetMapping("/my/availability")
+    fun getMyRestaurantAvailability(
+        @org.springframework.security.core.annotation.AuthenticationPrincipal principal: com.thecode007.turboxpress.security.decorator.PermissionDecorator
+    ): ResponseEntity<BaseResponse<Boolean>> {
+        val isAvailable = restaurantService.getAvailabilityByOwner(principal.username)
+        return ResponseEntity.ok(BaseResponse.success("Restaurant availability retrieved successfully", isAvailable))
+    }
+
+    @PatchMapping("/my/availability")
+    fun updateMyRestaurantAvailability(
+        @org.springframework.security.core.annotation.AuthenticationPrincipal principal: com.thecode007.turboxpress.security.decorator.PermissionDecorator,
+        @RequestParam isAvailable: Boolean
+    ): ResponseEntity<BaseResponse<RestaurantResponse>> {
+        val updated = restaurantService.updateAvailabilityByOwner(principal.username, isAvailable)
+        val statusMsg = if (isAvailable) "Restaurant is now accepting orders" else "Restaurant orders are now paused"
+        return ResponseEntity.ok(BaseResponse.success(statusMsg, updated))
+    }
+
+    @PutMapping("/my/availability")
+    fun updateMyRestaurantAvailabilityPut(
+        @org.springframework.security.core.annotation.AuthenticationPrincipal principal: com.thecode007.turboxpress.security.decorator.PermissionDecorator,
+        @RequestParam isAvailable: Boolean
+    ): ResponseEntity<BaseResponse<RestaurantResponse>> {
+        val updated = restaurantService.updateAvailabilityByOwner(principal.username, isAvailable)
+        val statusMsg = if (isAvailable) "Restaurant is now accepting orders" else "Restaurant orders are now paused"
+        return ResponseEntity.ok(BaseResponse.success(statusMsg, updated))
     }
 
     @PostMapping("/my/items")

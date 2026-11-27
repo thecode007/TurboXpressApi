@@ -41,29 +41,24 @@ class OrderAutoAssignmentScheduler(
         }
     }
 
-    @Scheduled(fixedDelay = 15000)
+    @Scheduled(fixedDelay = 5000)
     fun assignDriversToAcceptedOrders() {
         if (!appSettingService.getSettings().isAutoAssignEnabled) {
             return
         }
 
         val targetStatuses = listOf(OrderStatus.ACCEPTED, OrderStatus.PREPARING, OrderStatus.READY_FOR_PICKUP)
-        val unassignedOrders = orderRepository.findByDriverIsNullAndStatusInOrderByCreatedAtAsc(targetStatuses)
+        val unassignedOrderIds = orderRepository.findUnassignedFoodOrderIds(targetStatuses)
 
-        if (unassignedOrders.isEmpty()) {
+        if (unassignedOrderIds.isEmpty()) {
             return
         }
 
-        for (order in unassignedOrders) {
-            if (order.restaurant?.location == null) continue
+        for (orderId in unassignedOrderIds) {
             try {
-                // autoAssignDriver acquires FOR UPDATE OF d SKIP LOCKED and assigns atomically in one transaction
-                orderService.autoAssignDriver(order.id)
-            } catch (_: ResourceNotFoundException) {
-                // No available idle drivers left; stop iterating remaining orders for this cycle
-                break
+                orderService.processSingleOrderAutoOffer(orderId)
             } catch (e: Exception) {
-                log.warn("Auto-assign failed for order #${order.id}: ${e.message}")
+                log.warn("Auto-offer failed for order #$orderId: ${e.message}")
             }
         }
     }

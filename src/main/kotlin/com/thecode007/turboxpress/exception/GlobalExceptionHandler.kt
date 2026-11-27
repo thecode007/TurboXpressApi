@@ -55,6 +55,19 @@ class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(response)
     }
 
+    @ExceptionHandler(IllegalStateException::class)
+    fun handleIllegalState(
+        ex: IllegalStateException,
+        request: HttpServletRequest
+    ): ResponseEntity<BaseResponse<Nothing>> {
+        log.warn("Illegal state on [{} {}]: {}", request.method, request.requestURI, ex.message)
+        val response = BaseResponse.error<Nothing>(
+            message = ex.message ?: "Operation not allowed in current state",
+            code = "BAD_REQUEST"
+        )
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(response)
+    }
+
     @ExceptionHandler(InvalidCredentialsException::class)
     fun handleInvalidCredentials(
         ex: InvalidCredentialsException,

@@ -14,6 +14,7 @@ import java.time.Instant
         Index(name = "idx_orders_customer_id", columnList = "customer_id"),
         Index(name = "idx_orders_restaurant_id", columnList = "restaurant_id"),
         Index(name = "idx_orders_driver_id", columnList = "driver_id"),
+        Index(name = "idx_orders_pending_driver_id", columnList = "pending_driver_id"),
         Index(name = "idx_orders_desktop_filter", columnList = "status, created_at, delivered_at")
     ]
 )
@@ -51,6 +52,16 @@ class Order(
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "driver_id", referencedColumnName = "user_id")
     var driver: DriverProfile? = null,
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "pending_driver_id", referencedColumnName = "user_id")
+    var pendingDriver: DriverProfile? = null,
+
+    @Column(name = "pending_driver_requested_at")
+    var pendingDriverRequestedAt: Instant? = null,
+
+    @Column(name = "declined_driver_ids", length = 2000)
+    var declinedDriverIds: String? = null,
 
     /** FK to the customers table — carries all customer location info. */
     @ManyToOne(fetch = FetchType.LAZY)

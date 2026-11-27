@@ -22,6 +22,14 @@ data class OrdersPerDayResponse(
     val dailyCounts: List<DailyOrderCount>
 )
 
+data class TodayRestaurantStatsResponse(
+    val date: String,
+    val todayRevenue: Double,
+    val todayOrdersCount: Int,
+    val inKitchenCount: Int,
+    val completedCount: Int
+)
+
 data class DriverDeliveryStatDto(
     val driverId: String?,
     val driverFullName: String,

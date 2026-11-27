@@ -1,5 +1,6 @@
 package com.thecode007.turboxpress.dto
 
+import com.fasterxml.jackson.annotation.JsonProperty
 import com.thecode007.turboxpress.entity.Restaurant
 import java.math.BigDecimal
 
@@ -14,6 +15,7 @@ data class RestaurantResponse(
     val monthlySubFee: Double,
     val commissionRate: Double,
     val balance: BigDecimal = BigDecimal.ZERO,
+    @get:JsonProperty("isActive")
     val isActive: Boolean = true,
     val nextBillingDate: java.time.LocalDate? = null,
     val territoryId: Long? = null,

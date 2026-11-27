@@ -21,6 +21,49 @@ interface OrderRepository : JpaRepository<Order, Long> {
     fun findByDriverUserPhoneNumberOrderByCreatedAtDesc(@Param("phoneNumber") phoneNumber: String): List<Order>
     fun findByCreatedAtAfterOrderByCreatedAtDesc(date: java.time.Instant): List<Order>
     fun findByDriverIsNullAndStatusInOrderByCreatedAtAsc(statuses: List<OrderStatus>): List<Order>
+    fun findByDriverIsNullAndPendingDriverIsNullAndStatusInOrderByCreatedAtAsc(statuses: List<OrderStatus>): List<Order>
+
+    @Query("""
+        SELECT o FROM Order o
+        LEFT JOIN FETCH o.customer c
+        LEFT JOIN FETCH c.deliveryZone
+        LEFT JOIN FETCH o.restaurant
+        LEFT JOIN FETCH o.pendingDriver pd
+        LEFT JOIN FETCH pd.user
+        WHERE o.driver IS NULL
+          AND pd.userId = :pendingDriverId
+          AND o.status IN :statuses
+        ORDER BY o.createdAt ASC
+    """)
+    fun findPendingOffersForDriver(
+        @Param("pendingDriverId") pendingDriverId: java.util.UUID,
+        @Param("statuses") statuses: Collection<OrderStatus>
+    ): List<Order>
+
+    @Query("""
+        SELECT DISTINCT o.pendingDriver.userId
+        FROM Order o
+        WHERE o.driver IS NULL
+          AND o.pendingDriver IS NOT NULL
+          AND o.status IN :statuses
+          AND o.pendingDriverRequestedAt >= :since
+    """)
+    fun findActivePendingDriverIds(
+        @Param("statuses") statuses: Collection<OrderStatus>,
+        @Param("since") since: java.time.Instant
+    ): List<java.util.UUID>
+
+    @Query("""
+        SELECT o.id
+        FROM Order o
+        WHERE o.driver IS NULL
+          AND o.restaurant IS NOT NULL
+          AND o.status IN :statuses
+        ORDER BY o.createdAt ASC
+    """)
+    fun findUnassignedFoodOrderIds(
+        @Param("statuses") statuses: Collection<OrderStatus>
+    ): List<Long>
     fun findByDriverIdAndStatusInOrderByCreatedAtAsc(driverId: java.util.UUID, statuses: List<OrderStatus>): List<Order>
     fun findByDriverIdAndStatusInOrderByCreatedAtDesc(driverId: java.util.UUID, statuses: List<OrderStatus>): List<Order>
     fun countByDriverIdAndStatusIn(driverId: java.util.UUID, statuses: List<OrderStatus>): Long
@@ -105,6 +148,8 @@ interface OrderRepository : JpaRepository<Order, Long> {
         LEFT JOIN FETCH o.restaurant
         LEFT JOIN FETCH o.driver d
         LEFT JOIN FETCH d.user
+        LEFT JOIN FETCH o.pendingDriver pd
+        LEFT JOIN FETCH pd.user
         WHERE (
             o.status NOT IN ('DELIVERED', 'CANCELLED', 'REJECTED')
             AND o.createdAt >= :activeSince
@@ -125,6 +170,57 @@ interface OrderRepository : JpaRepository<Order, Long> {
     // ── Analytics (Merchant Dashboard) ───────────────────────────────────────
     fun findByRestaurantIdAndCreatedAtAfterOrderByCreatedAtAsc(restaurantId: Long, after: java.time.Instant): List<Order>
     fun findByRestaurantIdAndAcceptedAtIsNotNullAndReadyAtIsNotNullAndCreatedAtAfterOrderByCreatedAtAsc(restaurantId: Long, after: java.time.Instant): List<Order>
+
+    @Query("""
+        SELECT o FROM Order o
+        WHERE o.restaurant.id = :restaurantId
+          AND o.createdAt >= :start
+          AND o.createdAt < :end
+        ORDER BY o.createdAt DESC
+    """)
+    fun findByRestaurantIdAndCreatedAtInWindow(
+        @Param("restaurantId") restaurantId: Long,
+        @Param("start") start: java.time.Instant,
+        @Param("end") end: java.time.Instant
+    ): List<Order>
+
+    @Query("""
+        SELECT COUNT(o) FROM Order o
+        WHERE o.restaurant.id = :restaurantId
+          AND o.status IN :statuses
+          AND o.createdAt >= :activeSince
+    """)
+    fun countActiveRestaurantOrdersInStatuses(
+        @Param("restaurantId") restaurantId: Long,
+        @Param("statuses") statuses: Collection<OrderStatus>,
+        @Param("activeSince") activeSince: java.time.Instant
+    ): Long
+
+    @Query("""
+        SELECT DISTINCT o FROM Order o
+        LEFT JOIN FETCH o.customer c
+        LEFT JOIN FETCH c.deliveryZone
+        LEFT JOIN FETCH o.restaurant r
+        LEFT JOIN FETCH o.driver d
+        LEFT JOIN FETCH d.user
+        LEFT JOIN FETCH o.pendingDriver pd
+        LEFT JOIN FETCH pd.user
+        WHERE r.id = :restaurantId
+          AND (
+              (o.status NOT IN ('DELIVERED', 'CANCELLED', 'REJECTED') AND o.createdAt >= :activeSince)
+              OR (o.createdAt >= :shiftStart AND o.createdAt < :shiftEnd)
+              OR ((o.status = 'DELIVERED' OR o.deliveryStatus = 'DELIVERED')
+                  AND COALESCE(o.deliveredAt, o.createdAt) >= :shiftStart
+                  AND COALESCE(o.deliveredAt, o.createdAt) < :shiftEnd)
+          )
+        ORDER BY o.createdAt DESC
+    """)
+    fun findLiveOrdersForRestaurant(
+        @Param("restaurantId") restaurantId: Long,
+        @Param("activeSince") activeSince: java.time.Instant,
+        @Param("shiftStart") shiftStart: java.time.Instant,
+        @Param("shiftEnd") shiftEnd: java.time.Instant
+    ): List<Order>
 
     // ── Analytics (Admin Driver Deliveries) ──────────────────────────────────
     fun findByStatusAndDeliveredAtAfterOrderByDeliveredAtDesc(status: OrderStatus, after: java.time.Instant): List<Order>

@@ -45,7 +45,7 @@ class NotificationService(
                             .setBody(body)
                             .build()
                     )
-                    .setSound("default")
+                    .setSound("dispatch_chime.caf")
                     .setContentAvailable(true)
                     .build()
             )
@@ -118,6 +118,47 @@ class NotificationService(
             FirebaseMessaging.getInstance().send(message)
         } catch (e: Exception) {
             println("Failed to send driver rejection notification for order $orderId: ${e.message}")
+        }
+    }
+
+    fun notifyOwnerOrderStatusChanged(
+        orderId: Long?,
+        ownerPhoneNumber: String?,
+        status: String,
+        driverName: String? = null
+    ) {
+        if (orderId == null || ownerPhoneNumber == null) return
+        try {
+            val sanitizedPhone = ownerPhoneNumber.replace(Regex("[^a-zA-Z0-9-_.~%]"), "")
+            val topic = "owner_$sanitizedPhone"
+            val locale = getUserLocale(ownerPhoneNumber)
+            val statusKey = "notification.DELIVERY_STATUS_${status.uppercase()}"
+            val title = getLocalizedMessage("$statusKey.title", locale).let {
+                if (it == "$statusKey.title") getLocalizedMessage("notification.DELIVERY_STATUS_CHANGED.title", locale) else it
+            }
+            val body = getLocalizedMessage("$statusKey.body", locale, orderId.toString(), driverName ?: "").let {
+                if (it == "$statusKey.body") getLocalizedMessage("notification.DELIVERY_STATUS_CHANGED.body", locale, orderId.toString(), status) else it
+            }
+
+            val androidConfig = AndroidConfig.builder()
+                .setPriority(AndroidConfig.Priority.HIGH)
+                .build()
+            val apnsConfig = buildAlertApnsConfig(title, body)
+
+            val messageBuilder = Message.builder()
+                .setTopic(topic)
+                .setAndroidConfig(androidConfig)
+                .setApnsConfig(apnsConfig)
+                .putData("orderId", orderId.toString())
+                .putData("type", "DELIVERY_STATUS_CHANGED")
+                .putData("status", status)
+            if (!driverName.isNullOrBlank()) {
+                messageBuilder.putData("driverName", driverName)
+            }
+
+            FirebaseMessaging.getInstance().send(messageBuilder.build())
+        } catch (e: Exception) {
+            println("Failed to send owner status notification for order $orderId ($status): ${e.message}")
         }
     }
 
@@ -238,6 +279,31 @@ class NotificationService(
             }
         } catch (e: Exception) {
             println("Failed to broadcast order $orderId: ${e.message}")
+        }
+    }
+
+    fun notifyOfferExpired(orderId: Long?, driverPhoneNumber: String?) {
+        if (orderId == null || driverPhoneNumber.isNullOrBlank()) return
+        try {
+            val sanitizedPhone = driverPhoneNumber.replace(Regex("[^a-zA-Z0-9-_.~%]"), "")
+            val topic = "driver_$sanitizedPhone"
+
+            val androidConfig = AndroidConfig.builder()
+                .setPriority(AndroidConfig.Priority.HIGH)
+                .build()
+            val apnsConfig = buildBackgroundApnsConfig()
+
+            val message = Message.builder()
+                .setTopic(topic)
+                .setAndroidConfig(androidConfig)
+                .setApnsConfig(apnsConfig)
+                .putData("orderId", orderId.toString())
+                .putData("type", "BROADCAST_ORDER_TAKEN")
+                .build()
+
+            FirebaseMessaging.getInstance().send(message)
+        } catch (e: Exception) {
+            println("Failed to notify driver $driverPhoneNumber of expired offer for order $orderId: ${e.message}")
         }
     }
 

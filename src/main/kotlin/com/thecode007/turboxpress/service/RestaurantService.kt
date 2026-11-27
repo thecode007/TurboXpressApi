@@ -71,6 +71,22 @@ class RestaurantService(
         return RestaurantResponse.from(restaurant)
     }
 
+    @org.springframework.transaction.annotation.Transactional(readOnly = true)
+    fun getAvailabilityByOwner(phoneNumber: String): Boolean {
+        val restaurant = findRestaurantByOwnerPhone(phoneNumber)
+            .orElseThrow { IllegalArgumentException("Restaurant not found for owner: $phoneNumber") }
+        return restaurant.isActive
+    }
+
+    @Transactional
+    @CacheEvict(value = ["restaurants"], allEntries = true)
+    fun updateAvailabilityByOwner(phoneNumber: String, isAvailable: Boolean): RestaurantResponse {
+        val restaurant = findRestaurantByOwnerPhone(phoneNumber)
+            .orElseThrow { IllegalArgumentException("Restaurant not found for owner: $phoneNumber") }
+        restaurant.isActive = isAvailable
+        return RestaurantResponse.from(restaurantRepository.save(restaurant))
+    }
+
     @Transactional
     @CacheEvict(value = ["restaurants"], allEntries = true)
     fun createRestaurant(request: CreateRestaurantRequest): RestaurantResponse {
@@ -126,6 +142,7 @@ class RestaurantService(
 
         request.monthlySubFee?.let { restaurant.monthlySubFee = it }
         request.commissionRate?.let { restaurant.commissionRate = it }
+        request.isActive?.let { restaurant.isActive = it }
 
         return RestaurantResponse.from(restaurantRepository.save(restaurant))
     }

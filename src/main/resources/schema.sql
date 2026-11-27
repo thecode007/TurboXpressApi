@@ -449,6 +449,11 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS ready_at TIMESTAMP;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS picked_up_at TIMESTAMP;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMP;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_status VARCHAR(50) NOT NULL DEFAULT 'PENDING';
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_delivery_status_check;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pending_driver_id VARCHAR(36) REFERENCES driver_profiles(user_id) ON DELETE SET NULL;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pending_driver_requested_at TIMESTAMP;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS declined_driver_ids VARCHAR(2000);
+CREATE INDEX IF NOT EXISTS idx_orders_pending_driver_id ON orders(pending_driver_id);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS driver_arrived_at_restaurant_at TIMESTAMP;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS custom_description TEXT;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS custom_items_cost DOUBLE PRECISION;
@@ -516,6 +521,7 @@ CREATE TABLE IF NOT EXISTS territories (
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS territory_id BIGINT REFERENCES territories(id) ON DELETE SET NULL;
 ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS territory_id BIGINT REFERENCES territories(id) ON DELETE SET NULL;
+ALTER TABLE restaurants ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE driver_profiles ADD COLUMN IF NOT EXISTS territory_id BIGINT REFERENCES territories(id) ON DELETE SET NULL;
 
 CREATE INDEX IF NOT EXISTS idx_territories_polygon ON territories USING GIST(polygon);

@@ -196,6 +196,8 @@ class ProfileService(
     fun updateOnlineStatus(userId: UUID, status: String) {
         val profile = driverProfileRepository.findByUserIdWithUser(userId)
             .orElseThrow { com.thecode007.turboxpress.exception.ResourceNotFoundException("Driver profile not found") }
+        val cutoff = java.time.Instant.now().minusSeconds(staleThresholdSeconds)
+        val wasEffectivelyOnline = profile.isEffectivelyOnline(cutoff)
         val targetStatus = com.thecode007.turboxpress.entity.OnlineStatus.fromString(status)
 
         when (targetStatus) {
@@ -203,28 +205,33 @@ class ProfileService(
                 profile.goOnline()
                 driverProfileRepository.save(profile)
                 driverLocationService.recordHeartbeat(userId)
-                driverOnlineTrackingService.onDriverGoOnline(userId)
-                logger.info("Updated online status to ONLINE for driver $userId")
-                orderEventBroadcaster.broadcast(
-                    type = "DRIVER_STATUS_CHANGED",
-                    orderId = 0L,
-                    status = "ONLINE",
-                    driverName = profile.displayName ?: profile.user.fullName
-                )
-                orderService.broadcastNextPendingOrder()
+                if (!wasEffectivelyOnline) {
+                    driverOnlineTrackingService.onDriverGoOnline(userId)
+                    logger.info("Updated online status to ONLINE for driver $userId")
+                    orderEventBroadcaster.broadcast(
+                        type = "DRIVER_STATUS_CHANGED",
+                        orderId = 0L,
+                        status = "ONLINE",
+                        driverName = profile.displayName ?: profile.user.fullName
+                    )
+                    orderService.broadcastNextPendingOrder()
+                }
             }
             com.thecode007.turboxpress.entity.OnlineStatus.OFFLINE -> {
+                val wasMarkedOnline = profile.onlineStatus == com.thecode007.turboxpress.entity.OnlineStatus.ONLINE
                 profile.goOffline()
                 driverProfileRepository.save(profile)
                 driverLocationService.evictPresence(userId)
                 driverOnlineTrackingService.onDriverGoOffline(userId)
-                logger.info("Updated online status to OFFLINE for driver $userId")
-                orderEventBroadcaster.broadcast(
-                    type = "DRIVER_STATUS_CHANGED",
-                    orderId = 0L,
-                    status = "OFFLINE",
-                    driverName = profile.displayName ?: profile.user.fullName
-                )
+                if (wasMarkedOnline || wasEffectivelyOnline) {
+                    logger.info("Updated online status to OFFLINE for driver $userId")
+                    orderEventBroadcaster.broadcast(
+                        type = "DRIVER_STATUS_CHANGED",
+                        orderId = 0L,
+                        status = "OFFLINE",
+                        driverName = profile.displayName ?: profile.user.fullName
+                    )
+                }
             }
         }
     }
