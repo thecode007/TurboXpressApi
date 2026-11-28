@@ -415,7 +415,7 @@ CREATE TABLE IF NOT EXISTS customers (
     id BIGSERIAL PRIMARY KEY,
     user_id VARCHAR(36),
     full_name VARCHAR(255),
-    phone_number VARCHAR(50) NOT NULL UNIQUE,
+    phone_number VARCHAR(50) UNIQUE,
     delivery_zone_id BIGINT,
     latitude DOUBLE PRECISION,
     longitude DOUBLE PRECISION,
@@ -432,6 +432,8 @@ CREATE TABLE IF NOT EXISTS customers (
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS customer_id BIGINT REFERENCES customers(id) ON DELETE SET NULL;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS route_distance_km DOUBLE PRECISION;
 ALTER TABLE customers ALTER COLUMN full_name DROP NOT NULL;
+-- Phone is optional for anonymous "Just get a driver" orders (UNIQUE still allows multiple NULLs)
+ALTER TABLE customers ALTER COLUMN phone_number DROP NOT NULL;
 
 -- Drop old inline customer/location columns if they still exist
 ALTER TABLE orders DROP COLUMN IF EXISTS customer_name;

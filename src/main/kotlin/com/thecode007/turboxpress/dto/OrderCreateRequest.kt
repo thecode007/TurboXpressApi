@@ -10,8 +10,12 @@ data class OrderCreateRequest(
     val items: List<OrderItemRequest> = emptyList(),
 
     // ── Customer ──────────────────────────────────────────────────────────────
-    /** Customer phone number — used to look up or create the customer record. */
-    val customerPhone: String,
+    /**
+     * Customer phone number — used to look up or create the customer record.
+     * Optional: when null/blank an anonymous customer record is created for the
+     * order (used by "Just get a driver" orders where only the zone is known).
+     */
+    val customerPhone: String? = null,
     val customerName: String? = null,
 
     // ── Location (FOOD_DELIVERY) ──────────────────────────────────────────────

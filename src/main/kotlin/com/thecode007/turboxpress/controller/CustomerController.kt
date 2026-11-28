@@ -72,7 +72,7 @@ class CustomerController(
         id = id,
         userId = userId,
         fullName = fullName ?: "",
-        phoneNumber = phoneNumber,
+        phoneNumber = phoneNumber ?: "",
         deliveryZoneId = deliveryZone?.id,
         deliveryZoneName = deliveryZone?.name,
         latitude = latitude,

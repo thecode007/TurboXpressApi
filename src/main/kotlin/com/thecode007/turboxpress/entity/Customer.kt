@@ -34,8 +34,12 @@ class Customer(
     @Column(name = "full_name", length = 255)
     var fullName: String? = null,
 
-    @Column(name = "phone_number", nullable = false, unique = true, length = 50)
-    var phoneNumber: String,
+    /**
+     * Unique phone number. Nullable for anonymous customers created by
+     * "Just get a driver" orders placed without a customer phone.
+     */
+    @Column(name = "phone_number", nullable = true, unique = true, length = 50)
+    var phoneNumber: String? = null,
 
     /** Customer's assigned delivery zone (changes over time). */
     @ManyToOne(fetch = FetchType.LAZY)

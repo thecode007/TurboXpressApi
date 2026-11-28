@@ -48,9 +48,29 @@ class OrderService(
     /**
      * Find or create a [Customer] record from the request.
      * If the customer's zone changes (operator updated it), persist it back.
+     *
+     * When no phone is supplied ("Just get a driver" orders), an anonymous
+     * customer record (null phone) is used. On update, the order's existing
+     * anonymous customer is reused via [currentCustomer] instead of creating
+     * a new row each time.
      */
-    private fun resolveCustomer(request: OrderCreateRequest): Customer {
-        val existing = customerRepository.findByPhoneNumber(request.customerPhone)
+    private fun resolveCustomer(request: OrderCreateRequest, currentCustomer: Customer? = null): Customer {
+        val phone = request.customerPhone?.trim()?.takeIf { it.isNotEmpty() }
+
+        if (phone == null) {
+            if (request.deliveryZoneId == null) {
+                throw IllegalArgumentException("Delivery zone is required when no customer phone is provided")
+            }
+            val anonymous = if (currentCustomer != null && currentCustomer.phoneNumber.isNullOrBlank()) {
+                currentCustomer
+            } else {
+                Customer(fullName = null, phoneNumber = null)
+            }
+            anonymous.fullName = request.customerName?.trim()?.takeIf { it.isNotEmpty() }
+            return applyLocation(anonymous, request)
+        }
+
+        val existing = customerRepository.findByPhoneNumber(phone)
 
         val customer = if (existing.isPresent) {
             val c = existing.get()
@@ -61,13 +81,13 @@ class OrderService(
             c
         } else {
             // Auto-create user account if phone is unknown
-            val userOpt = userRepository.findByPhoneNumber(request.customerPhone)
+            val userOpt = userRepository.findByPhoneNumber(phone)
             val userId = if (userOpt.isEmpty) {
                 val role = roleRepository.findByRoleName("CUSTOMER").orElse(null)
                 val finalName = if (!request.customerName.isNullOrBlank()) request.customerName else "Unknown"
                 val newUser = User(
-                    username = request.customerPhone,
-                    phoneNumber = request.customerPhone,
+                    username = phone,
+                    phoneNumber = phone,
                     fullName = finalName,
                     roles = role?.let { mutableSetOf(it) } ?: mutableSetOf()
                 )
@@ -87,10 +107,15 @@ class OrderService(
             Customer(
                 userId = userId,
                 fullName = request.customerName,
-                phoneNumber = request.customerPhone
+                phoneNumber = phone
             )
         }
 
+        return applyLocation(customer, request)
+    }
+
+    /** Applies the request's zone / detailed address onto the customer and saves it. */
+    private fun applyLocation(customer: Customer, request: OrderCreateRequest): Customer {
         // If caller explicitly provided a zone, update the customer record
         if (request.deliveryZoneId != null) {
             val zone = deliveryZoneRepository.findById(request.deliveryZoneId)
@@ -253,7 +278,7 @@ class OrderService(
             order.orderType // keep existing type if not specified
         }
 
-        val customer = resolveCustomer(request)
+        val customer = resolveCustomer(request, currentCustomer = order.customer)
         order.customer = customer
         order.orderType = orderType
         order.sourceName = request.sourceName
@@ -1343,7 +1368,7 @@ class OrderService(
             customItemsCost = order.customItemsCost,
             customerId = customer.id,
             customerName = customer.fullName,
-            customerPhone = customer.phoneNumber,
+            customerPhone = customer.phoneNumber ?: "",
             deliveryZoneId = customer.deliveryZone?.id,
             deliveryZoneName = customer.deliveryZone?.name,
             deliveryZonePolygon = zonePolygon,
