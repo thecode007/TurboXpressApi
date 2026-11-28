@@ -9,7 +9,10 @@ import org.springframework.core.io.ClassPathResource
 import java.io.IOException
 
 @Configuration
-class FirebaseConfig {
+class FirebaseConfig(
+    @org.springframework.beans.factory.annotation.Value("\${firebase.database-url:https://turboxpress-b159c-default-rtdb.firebaseio.com/}")
+    private val databaseUrl: String = "https://turboxpress-b159c-default-rtdb.firebaseio.com/"
+) {
 
     @PostConstruct
     fun initialize() {
@@ -24,6 +27,7 @@ class FirebaseConfig {
             val options = FirebaseOptions.builder()
                 .setCredentials(GoogleCredentials.fromStream(serviceAccount.inputStream))
                 .setProjectId("turboxpress-b159c")
+                .setDatabaseUrl(databaseUrl)
                 .build()
 
             if (FirebaseApp.getApps().isEmpty()) {

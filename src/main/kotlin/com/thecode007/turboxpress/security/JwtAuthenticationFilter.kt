@@ -47,7 +47,7 @@ class JwtAuthenticationFilter(
                     userDetailsService.loadUserByUsername(phoneNumber)
                 }
 
-                if (jwtService.validateToken(jwt, userDetails)) {
+                if (jwtService.validateToken(jwt, userDetails) && userDetails.isEnabled) {
                     val authentication = UsernamePasswordAuthenticationToken(
                         userDetails,
                         null,

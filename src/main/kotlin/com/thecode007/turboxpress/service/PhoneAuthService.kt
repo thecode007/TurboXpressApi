@@ -34,9 +34,9 @@ class PhoneAuthService(
         validateTargetRole(targetRole)
 
         val user = findOrCreateUser(phoneNumber)
-        ensureUserHasRole(user, targetRole)
+        val roleNewlyAdded = ensureUserHasRole(user, targetRole)
 
-        val profileInfo = findOrCreateProfile(user, targetRole)
+        val profileInfo = findOrCreateProfile(user, targetRole, resetTombstone = roleNewlyAdded)
 
         // Check password logic
         var requiresPasswordSetup = false
@@ -86,8 +86,8 @@ class PhoneAuthService(
         user.passwordHash = passwordEncoder.encode(request.password)
         userRepository.save(user)
 
-        ensureUserHasRole(user, targetRole)
-        val profileInfo = findOrCreateProfile(user, targetRole)
+        val roleNewlyAdded = ensureUserHasRole(user, targetRole)
+        val profileInfo = findOrCreateProfile(user, targetRole, resetTombstone = roleNewlyAdded)
 
         val principal = UserPrincipal.createForRole(user, targetRole)
         val token = jwtService.generateTokenForRole(principal, targetRole, profileInfo.id)
@@ -134,17 +134,19 @@ class PhoneAuthService(
         return userRepository.save(newUser)
     }
 
-    private fun ensureUserHasRole(user: User, roleName: String) {
+    private fun ensureUserHasRole(user: User, roleName: String): Boolean {
         val alreadyHas = user.roles.any { it.roleName == roleName }
         if (!alreadyHas) {
             val role = roleRepository.findByRoleName(roleName)
                 .orElseThrow { IllegalStateException("Role '$roleName' not found") }
             user.roles.add(role)
             userRepository.save(user)
+            return true
         }
+        return false
     }
 
-    private fun findOrCreateProfile(user: User, targetRole: String): ProfileInfo {
+    private fun findOrCreateProfile(user: User, targetRole: String, resetTombstone: Boolean = false): ProfileInfo {
         val userId = user.id!!
         return when (targetRole) {
             "CUSTOMER" -> {
@@ -161,7 +163,18 @@ class PhoneAuthService(
                 ProfileInfo(userId, profile.isComplete(), profile.verificationStatus)
             }
             "COURIER" -> {
-                val profile = driverProfileRepository.findById(userId).orElseGet {
+                val profile = driverProfileRepository.findById(userId).map { existing ->
+                    if (resetTombstone &&
+                        existing.verificationStatus == VerificationStatus.REJECTED &&
+                        existing.adminNote?.startsWith(DriverDeletionService.TOMBSTONE_NOTE_PREFIX) == true
+                    ) {
+                        existing.verificationStatus = VerificationStatus.PENDING
+                        existing.adminNote = null
+                        driverProfileRepository.save(existing)
+                    } else {
+                        existing
+                    }
+                }.orElseGet {
                     driverProfileRepository.save(
                         DriverProfile(
                             userId = userId,

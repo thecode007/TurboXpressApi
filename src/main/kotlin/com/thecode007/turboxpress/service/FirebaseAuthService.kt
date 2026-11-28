@@ -69,10 +69,10 @@ class FirebaseAuthService(
         val user = findOrCreateUser(firebaseUid, phoneNumber, displayName)
 
         // -- Step 4: Ensure user has the target role -----------------------------
-        ensureUserHasRole(user, targetRole)
+        val roleNewlyAdded = ensureUserHasRole(user, targetRole)
 
         // -- Step 5: Find or create the role-specific profile -------------------
-        val profileInfo = findOrCreateProfile(user, targetRole, displayName)
+        val profileInfo = findOrCreateProfile(user, targetRole, displayName, resetTombstone = roleNewlyAdded)
 
         // -- Step 6 & 7: Build scoped principal and generate JWT -----------------
         val principal = UserPrincipal.createForRole(user, targetRole)
@@ -143,21 +143,28 @@ class FirebaseAuthService(
      * Ensures the [user] has [roleName] in their user_roles set.
      * Idempotent: does nothing if the role is already assigned.
      */
-    private fun ensureUserHasRole(user: User, roleName: String) {
+    private fun ensureUserHasRole(user: User, roleName: String): Boolean {
         val alreadyHas = user.roles.any { it.roleName == roleName }
         if (!alreadyHas) {
             val role = roleRepository.findByRoleName(roleName)
                 .orElseThrow { IllegalStateException("Role '$roleName' not found in roles table. Ensure schema.sql has been applied.") }
             user.roles.add(role)
             userRepository.save(user)
+            return true
         }
+        return false
     }
 
     /**
      * Lazily creates the role-specific profile if it doesn't exist yet.
      * Returns the profile's info (ID, completion status, verification status).
      */
-    private fun findOrCreateProfile(user: User, targetRole: String, displayName: String): ProfileInfo {
+    private fun findOrCreateProfile(
+        user: User,
+        targetRole: String,
+        displayName: String,
+        resetTombstone: Boolean = false
+    ): ProfileInfo {
         val userId = user.id!!
         return when (targetRole) {
             "CUSTOMER" -> {
@@ -174,7 +181,18 @@ class FirebaseAuthService(
                 ProfileInfo(userId, profile.isComplete(), profile.verificationStatus)
             }
             "COURIER" -> {
-                val profile = driverProfileRepository.findById(userId).orElseGet {
+                val profile = driverProfileRepository.findById(userId).map { existing ->
+                    if (resetTombstone &&
+                        existing.verificationStatus == VerificationStatus.REJECTED &&
+                        existing.adminNote?.startsWith(DriverDeletionService.TOMBSTONE_NOTE_PREFIX) == true
+                    ) {
+                        existing.verificationStatus = VerificationStatus.PENDING
+                        existing.adminNote = null
+                        driverProfileRepository.save(existing)
+                    } else {
+                        existing
+                    }
+                }.orElseGet {
                     driverProfileRepository.save(
                         DriverProfile(
                             userId = userId,

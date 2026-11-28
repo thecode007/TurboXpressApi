@@ -21,10 +21,10 @@ data class User(
     @Column(name = "full_name", nullable = false)
     var fullName: String,
 
-    @Column(unique = true)
+    @Column(unique = true, length = 100)
     var username: String? = null,
 
-    @Column(name = "phone_number", unique = true, nullable = false, length = 20)
+    @Column(name = "phone_number", unique = true, nullable = false, length = 64)
     var phoneNumber: String,
 
     /** Used by legacy admin-panel password login. Null for Firebase-only users. */

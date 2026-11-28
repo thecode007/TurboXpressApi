@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonAlias
 import com.fasterxml.jackson.annotation.JsonProperty
 
 data class DriverResponse(
+    val driverId: String? = null,
     val phoneNumber: String,
     val username: String,
     val fullName: String,

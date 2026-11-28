@@ -5,7 +5,9 @@ import java.util.UUID
 data class UpdateLocationRequest(
     val driverId: UUID,
     val latitude: Double,
-    val longitude: Double
+    val longitude: Double,
+    val phoneNumber: String? = null,
+    val username: String? = null
 )
 
 data class DriverLocationUpdateRequest(

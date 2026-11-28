@@ -3,6 +3,7 @@ package com.thecode007.turboxpress.repository
 import com.thecode007.turboxpress.entity.Order
 import com.thecode007.turboxpress.entity.OrderStatus
 import org.springframework.data.jpa.repository.JpaRepository
+import org.springframework.data.jpa.repository.Modifying
 import org.springframework.data.jpa.repository.Query
 import org.springframework.data.repository.query.Param
 import org.springframework.stereotype.Repository
@@ -68,6 +69,16 @@ interface OrderRepository : JpaRepository<Order, Long> {
     fun findByDriverIdAndStatusInOrderByCreatedAtDesc(driverId: java.util.UUID, statuses: List<OrderStatus>): List<Order>
     fun countByDriverIdAndStatusIn(driverId: java.util.UUID, statuses: List<OrderStatus>): Long
     fun findByDriverIdOrderByCreatedAtDesc(driverId: java.util.UUID): List<Order>
+
+    @Modifying
+    @Query("""
+        UPDATE Order o
+        SET o.pendingDriver = null,
+            o.pendingDriverRequestedAt = null
+        WHERE o.driver IS NULL
+          AND o.pendingDriver.userId = :driverId
+    """)
+    fun clearPendingDriverOffers(@Param("driverId") driverId: java.util.UUID): Int
 
     @Query("""
         SELECT o.driver.userId, COUNT(o)

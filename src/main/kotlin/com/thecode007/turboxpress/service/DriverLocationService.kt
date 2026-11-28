@@ -1,21 +1,27 @@
 package com.thecode007.turboxpress.service
 
+import com.google.firebase.FirebaseApp
+import com.google.firebase.database.FirebaseDatabase
 import com.thecode007.turboxpress.dto.NearestDriverResponse
 import com.thecode007.turboxpress.dto.UpdateLocationRequest
 import com.thecode007.turboxpress.exception.ResourceNotFoundException
 import com.thecode007.turboxpress.repository.DriverProfileRepository
 import com.thecode007.turboxpress.repository.RestaurantRepository
+import jakarta.annotation.PreDestroy
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.GeometryFactory
+import org.locationtech.jts.geom.Point
 import org.locationtech.jts.geom.PrecisionModel
+import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.cache.CacheManager
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.time.Duration
 import java.time.Instant
-import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.*
 
 @Service
@@ -31,11 +37,23 @@ class DriverLocationService(
     @Value("\${driver.online.stale-threshold-seconds:45}")
     private val staleThresholdSeconds: Long = 45
 ) {
+    private val logger = LoggerFactory.getLogger(javaClass)
+    private val rtdbExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "rtdb-driver-location-publisher").apply { isDaemon = true }
+    }
+
+    @PreDestroy
+    fun shutdown() {
+        rtdbExecutor.shutdown()
+    }
+
     data class DriverPresenceEntry(
         val latitude: Double?,
         val longitude: Double?,
         val lastSeenAt: Instant,
-        val lastDbSyncAt: Instant
+        val lastDbSyncAt: Instant,
+        val phoneNumber: String? = null,
+        val username: String? = null
     )
 
     // SRID 4326 is standard for WGS 84 (GPS coordinates)
@@ -44,15 +62,84 @@ class DriverLocationService(
     private fun presenceCache() = cacheManager.getCache("driver-presence")
 
     /**
-     * Updates the driver's real-time presence in the in-memory Caffeine cache and
-     * throttles PostgreSQL spatial/heartbeat writes unless [minDistanceMeters] or
-     * [dbSyncIntervalSeconds] has been exceeded.
+     * Returns the freshest coordinates for [driverId] by checking the in-memory presence cache
+     * first (updated every 1-2s) and falling back to the persisted PostGIS [fallbackLocation].
+     */
+    fun getLatestCoordinates(driverId: UUID, fallbackLocation: Point? = null): Pair<Double, Double>? {
+        val cached = presenceCache()?.get(driverId, DriverPresenceEntry::class.java)
+        if (cached?.latitude != null && cached.longitude != null) {
+            return Pair(cached.latitude, cached.longitude)
+        }
+        return fallbackLocation?.let { Pair(it.y, it.x) }
+    }
+
+    private fun publishToRtdbAsync(
+        driverId: UUID,
+        latitude: Double,
+        longitude: Double,
+        phoneNumber: String?,
+        username: String?,
+        timestamp: Instant
+    ) {
+        rtdbExecutor.submit {
+            try {
+                if (FirebaseApp.getApps().isEmpty()) return@submit
+                val payload = mutableMapOf<String, Any>(
+                    "orderId" to "active",
+                    "driverId" to driverId.toString(),
+                    "latitude" to latitude,
+                    "longitude" to longitude,
+                    "timestamp" to timestamp.toString(),
+                    "updatedAtMs" to timestamp.toEpochMilli()
+                )
+                phoneNumber?.takeIf { it.isNotBlank() }?.let { payload["phoneNumber"] = it }
+                username?.takeIf { it.isNotBlank() }?.let { payload["username"] = it }
+
+                FirebaseDatabase.getInstance()
+                    .getReference("drivers/active/$driverId")
+                    .setValueAsync(payload)
+                    .get(5, TimeUnit.SECONDS)
+            } catch (e: Exception) {
+                logger.debug("Failed to mirror driver location to RTDB for $driverId: ${e.message}")
+            }
+        }
+    }
+
+    private fun removeFromRtdbAsync(driverId: UUID) {
+        rtdbExecutor.submit {
+            try {
+                if (FirebaseApp.getApps().isEmpty()) return@submit
+                FirebaseDatabase.getInstance()
+                    .getReference("drivers/active/$driverId")
+                    .removeValueAsync()
+                    .get(5, TimeUnit.SECONDS)
+            } catch (e: Exception) {
+                logger.debug("Failed to remove driver $driverId from RTDB: ${e.message}")
+            }
+        }
+    }
+
+    /**
+     * Updates the driver's real-time presence in the in-memory Caffeine cache, mirrors
+     * live coordinates to Firebase RTDB, and throttles PostgreSQL spatial/heartbeat writes
+     * unless [minDistanceMeters] or [dbSyncIntervalSeconds] has been exceeded.
      */
     @Transactional
     fun updateLocation(request: UpdateLocationRequest) {
         val now = Instant.now()
         val cache = presenceCache()
         val existing = cache?.get(request.driverId, DriverPresenceEntry::class.java)
+        val resolvedPhone = request.phoneNumber ?: existing?.phoneNumber
+        val resolvedUsername = request.username ?: existing?.username
+
+        publishToRtdbAsync(
+            driverId = request.driverId,
+            latitude = request.latitude,
+            longitude = request.longitude,
+            phoneNumber = resolvedPhone,
+            username = resolvedUsername,
+            timestamp = now
+        )
 
         val shouldPersistToDb = existing == null ||
                 existing.latitude == null ||
@@ -66,7 +153,9 @@ class DriverLocationService(
                 existing!!.copy(
                     latitude = request.latitude,
                     longitude = request.longitude,
-                    lastSeenAt = now
+                    lastSeenAt = now,
+                    phoneNumber = resolvedPhone,
+                    username = resolvedUsername
                 )
             )
             return
@@ -91,7 +180,9 @@ class DriverLocationService(
                 latitude = request.latitude,
                 longitude = request.longitude,
                 lastSeenAt = now,
-                lastDbSyncAt = now
+                lastDbSyncAt = now,
+                phoneNumber = resolvedPhone,
+                username = resolvedUsername
             )
         )
     }
@@ -121,7 +212,9 @@ class DriverLocationService(
                     latitude = existing?.latitude,
                     longitude = existing?.longitude,
                     lastSeenAt = now,
-                    lastDbSyncAt = now
+                    lastDbSyncAt = now,
+                    phoneNumber = existing?.phoneNumber,
+                    username = existing?.username
                 )
             )
         } else {
@@ -131,6 +224,7 @@ class DriverLocationService(
 
     fun evictPresence(driverId: UUID) {
         presenceCache()?.evict(driverId)
+        removeFromRtdbAsync(driverId)
     }
 
     @Transactional(readOnly = true)

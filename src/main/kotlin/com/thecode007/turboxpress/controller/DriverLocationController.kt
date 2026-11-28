@@ -22,7 +22,13 @@ class DriverLocationController(
         @RequestBody request: DriverLocationUpdateRequest
     ): ResponseEntity<Void> {
         val driverId = UUID.fromString(principal.getUserId())
-        val fullRequest = UpdateLocationRequest(driverId, request.latitude, request.longitude)
+        val fullRequest = UpdateLocationRequest(
+            driverId = driverId,
+            latitude = request.latitude,
+            longitude = request.longitude,
+            phoneNumber = principal.getPhoneNumber(),
+            username = principal.username
+        )
         driverLocationService.updateLocation(fullRequest)
         return ResponseEntity.ok().build()
     }
@@ -35,7 +41,13 @@ class DriverLocationController(
         val driverId = UUID.fromString(principal.getUserId())
         if (request != null) {
             driverLocationService.updateLocation(
-                UpdateLocationRequest(driverId, request.latitude, request.longitude)
+                UpdateLocationRequest(
+                    driverId = driverId,
+                    latitude = request.latitude,
+                    longitude = request.longitude,
+                    phoneNumber = principal.getPhoneNumber(),
+                    username = principal.username
+                )
             )
         } else {
             driverLocationService.recordHeartbeat(driverId)

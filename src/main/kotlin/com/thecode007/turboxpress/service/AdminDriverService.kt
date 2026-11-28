@@ -31,6 +31,7 @@ class AdminDriverService(
     private val driverLocationService: DriverLocationService,
     private val driverOnlineTrackingService: DriverOnlineTrackingService,
     private val orderRepository: OrderRepository,
+    private val driverDeletionService: DriverDeletionService,
     @org.springframework.beans.factory.annotation.Value("\${driver.online.stale-threshold-seconds:45}")
     private val staleThresholdSeconds: Long = 45
 ) {
@@ -250,9 +251,7 @@ class AdminDriverService(
 
     @Transactional
     fun deleteDriver(phoneNumber: String) {
-        val user = userRepository.findByPhoneNumber(phoneNumber)
-            .orElseThrow { ResourceNotFoundException("Driver not found") }
-        userRepository.delete(user)
+        driverDeletionService.tombstoneDriverByPhone(phoneNumber, source = "ADMIN_DELETE")
     }
 
     @Transactional
@@ -272,7 +271,9 @@ class AdminDriverService(
         val onlineMins = onlineDurationSeconds / 60
         val formatted = driverOnlineTrackingService.formatDuration(onlineDurationSeconds)
         val resolvedTerritory = this.territory ?: this.user.territory
+        val latestCoords = driverLocationService.getLatestCoordinates(this.userId, this.currentLocation)
         return DriverResponse(
+            driverId = this.userId.toString(),
             phoneNumber = this.user.phoneNumber,
             username = this.user.username ?: this.user.phoneNumber,
             fullName = this.displayName ?: this.user.fullName,
@@ -290,8 +291,8 @@ class AdminDriverService(
             activeOrderCount = orderCount,
             todayOnlineMinutes = onlineMins,
             todayOnlineHoursFormatted = formatted,
-            latitude = this.currentLocation?.y,
-            longitude = this.currentLocation?.x,
+            latitude = latestCoords?.first,
+            longitude = latestCoords?.second,
             territoryId = resolvedTerritory?.id,
             territoryName = resolvedTerritory?.name
         )

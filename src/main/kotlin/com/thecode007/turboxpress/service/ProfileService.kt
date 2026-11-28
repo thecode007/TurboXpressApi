@@ -18,6 +18,7 @@ class ProfileService(
     private val driverLocationService: DriverLocationService,
     private val driverOnlineTrackingService: DriverOnlineTrackingService,
     private val orderEventBroadcaster: OrderEventBroadcaster,
+    private val driverDeletionService: DriverDeletionService,
     @org.springframework.context.annotation.Lazy private val orderService: OrderService,
     @org.springframework.beans.factory.annotation.Value("\${driver.online.stale-threshold-seconds:45}")
     private val staleThresholdSeconds: Long = 45
@@ -247,26 +248,6 @@ class ProfileService(
 
     @Transactional
     fun deleteDriverAccount(userId: UUID) {
-        val user = userRepository.findById(userId)
-            .orElseThrow { Exception("User not found") }
-        user.isActive = false
-        userRepository.save(user)
-        logger.info("Deactivated user account $userId to block access.")
-
-        driverProfileRepository.findById(userId).ifPresent { profile ->
-            profile.profilePictureUrl?.let { mediaService.deleteProfilePicture(it) }
-            profile.idDocumentUrl?.let { mediaService.deleteProfilePicture(it) }
-            profile.criminalRecordUrl?.let { mediaService.deleteProfilePicture(it) }
-
-            profile.profilePictureUrl = null
-            profile.idDocumentUrl = null
-            profile.criminalRecordUrl = null
-            profile.verificationStatus = VerificationStatus.REJECTED
-            profile.goOffline()
-            driverLocationService.evictPresence(userId)
-
-            driverProfileRepository.save(profile)
-            logger.info("Deleted driver files and reset verification status for driver $userId.")
-        }
+        driverDeletionService.tombstoneDriverByUserId(userId, source = "DRIVER_SELF_DELETE")
     }
 }

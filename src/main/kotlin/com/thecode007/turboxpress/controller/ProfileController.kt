@@ -140,6 +140,9 @@ class ProfileController(
         return try {
             profileService.deleteDriverAccount(userId)
             ResponseEntity.ok(BaseResponse.success("Account deleted successfully"))
+        } catch (e: IllegalStateException) {
+            logger.warn("Blocked driver self-delete for user {}: {}", userId, e.message)
+            ResponseEntity.badRequest().body(BaseResponse.error(e.message ?: "Cannot delete account", "BAD_REQUEST"))
         } catch (e: Exception) {
             logger.error("Failed to delete account for user: $userId", e)
             ResponseEntity.internalServerError().body(BaseResponse.error("Failed to delete account: ${e.message}"))

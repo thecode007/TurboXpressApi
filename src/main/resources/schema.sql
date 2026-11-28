@@ -9,9 +9,9 @@ CREATE EXTENSION IF NOT EXISTS postgis;
 -- Create users table
 CREATE TABLE IF NOT EXISTS users (
     id VARCHAR(36) PRIMARY KEY,
-    username VARCHAR(50) UNIQUE,
+    username VARCHAR(100) UNIQUE,
     full_name VARCHAR(255) NOT NULL,
-    phone_number VARCHAR(20) UNIQUE NOT NULL,
+    phone_number VARCHAR(64) UNIQUE NOT NULL,
     password_hash VARCHAR(255),
     firebase_uid VARCHAR(128) UNIQUE,
     is_active BOOLEAN DEFAULT TRUE,
@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS preferred_language VARCHAR(10) NOT NULL DEFAULT 'en';
+ALTER TABLE users ALTER COLUMN phone_number TYPE VARCHAR(64);
+ALTER TABLE users ALTER COLUMN username TYPE VARCHAR(100);
 
 -- Create roles table
 CREATE TABLE IF NOT EXISTS roles (
@@ -210,9 +212,9 @@ CREATE TABLE IF NOT EXISTS order_items (
 -- Create users table
 CREATE TABLE IF NOT EXISTS users (
     id VARCHAR(36) PRIMARY KEY,
-    username VARCHAR(50) UNIQUE,
+    username VARCHAR(100) UNIQUE,
     full_name VARCHAR(255) NOT NULL,
-    phone_number VARCHAR(20) UNIQUE NOT NULL,
+    phone_number VARCHAR(64) UNIQUE NOT NULL,
     password_hash VARCHAR(255),
     firebase_uid VARCHAR(128) UNIQUE,
     is_active BOOLEAN DEFAULT TRUE,
