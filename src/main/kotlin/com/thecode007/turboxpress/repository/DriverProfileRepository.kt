@@ -25,6 +25,11 @@ interface DriverProfileRepository : JpaRepository<DriverProfile, UUID> {
     @Query("SELECT p FROM DriverProfile p JOIN FETCH p.user WHERE p.userId = :userId")
     fun findByUserIdWithUser(userId: UUID): Optional<DriverProfile>
 
+    /** Locks the DriverProfile row (PESSIMISTIC_WRITE) during order acceptance to serialize concurrent claims. */
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM DriverProfile p JOIN FETCH p.user WHERE p.userId = :userId")
+    fun findByUserIdWithUserForUpdate(userId: UUID): Optional<DriverProfile>
+
     /** Eagerly fetches the related User for all profiles of a given status. */
     @Query("SELECT p FROM DriverProfile p JOIN FETCH p.user WHERE p.verificationStatus = :status")
     fun findAllByVerificationStatusWithUser(status: VerificationStatus): List<DriverProfile>
@@ -94,7 +99,7 @@ interface DriverProfileRepository : JpaRepository<DriverProfile, UUID> {
           AND d.current_location IS NOT NULL
           AND d.last_seen_at IS NOT NULL
           AND d.last_seen_at >= :cutoff
-          AND COALESCE(d.territory_id, u.territory_id) = :territoryId
+          AND (COALESCE(d.territory_id, u.territory_id) IS NULL OR COALESCE(d.territory_id, u.territory_id) = :territoryId)
         ORDER BY d.current_location <-> :restaurantLocation
         LIMIT 1
         FOR UPDATE OF d SKIP LOCKED

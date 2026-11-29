@@ -456,6 +456,7 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_status VARCHAR(50) NOT NULL
 ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_delivery_status_check;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS pending_driver_id VARCHAR(36) REFERENCES driver_profiles(user_id) ON DELETE SET NULL;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS pending_driver_requested_at TIMESTAMP;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pending_driver_by_admin BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS declined_driver_ids VARCHAR(2000);
 CREATE INDEX IF NOT EXISTS idx_orders_pending_driver_id ON orders(pending_driver_id);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS driver_arrived_at_restaurant_at TIMESTAMP;

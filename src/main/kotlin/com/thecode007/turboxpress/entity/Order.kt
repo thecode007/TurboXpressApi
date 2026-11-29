@@ -60,6 +60,9 @@ class Order(
     @Column(name = "pending_driver_requested_at")
     var pendingDriverRequestedAt: Instant? = null,
 
+    @Column(name = "pending_driver_by_admin", nullable = false)
+    var pendingDriverByAdmin: Boolean = false,
+
     @Column(name = "declined_driver_ids", length = 2000)
     var declinedDriverIds: String? = null,
 

@@ -19,6 +19,7 @@ class UserService(
     private val userRepository: UserRepository,
     private val roleRepository: RoleRepository,
     private val territoryRepository: com.thecode007.turboxpress.repository.TerritoryRepository,
+    private val driverProfileRepository: com.thecode007.turboxpress.repository.DriverProfileRepository,
     private val passwordEncoder: PasswordEncoder,
     private val jwtService: JwtService,
     @Value("\${jwt.impersonation.expiration}")
@@ -91,6 +92,10 @@ class UserService(
         user.territory = territory
         
         val updatedUser = userRepository.save(user)
+        driverProfileRepository.findByUserId(userId).ifPresent { profile ->
+            profile.territory = territory
+            driverProfileRepository.save(profile)
+        }
         return updatedUser.toUserResponse()
     }
     

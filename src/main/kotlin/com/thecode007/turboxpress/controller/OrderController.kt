@@ -1,6 +1,7 @@
 package com.thecode007.turboxpress.controller
 
 import com.thecode007.turboxpress.dto.BaseResponse
+import com.thecode007.turboxpress.dto.BatchAcceptOrdersRequest
 import com.thecode007.turboxpress.dto.BatchAssignDriverRequest
 import com.thecode007.turboxpress.dto.OrderCreateRequest
 import com.thecode007.turboxpress.dto.OrderResponse
@@ -217,6 +218,28 @@ class OrderController(
         }
     }
 
+    @PostMapping("/accept-broadcast/batch")
+    fun acceptBroadcastOrdersBatch(
+        @RequestBody request: BatchAcceptOrdersRequest,
+        @AuthenticationPrincipal principal: PermissionDecorator
+    ): ResponseEntity<BaseResponse<List<OrderResponse>>> {
+        return try {
+            val driverPhone = principal.username
+            val orders = orderService.acceptBroadcastOrdersBatch(request.orderIds, driverPhone)
+            ResponseEntity.ok(BaseResponse.success("${orders.size} orders accepted successfully", orders))
+        } catch (e: IllegalStateException) {
+            ResponseEntity.badRequest().body(BaseResponse.error(e.message ?: "Could not accept orders"))
+        }
+    }
+
+    @PutMapping("/accept-broadcast/batch")
+    fun acceptBroadcastOrdersBatchPut(
+        @RequestBody request: BatchAcceptOrdersRequest,
+        @AuthenticationPrincipal principal: PermissionDecorator
+    ): ResponseEntity<BaseResponse<List<OrderResponse>>> {
+        return acceptBroadcastOrdersBatch(request, principal)
+    }
+
     @PatchMapping("/{id}/status")
     fun updateOrderStatus(
         @PathVariable id: Long,
@@ -243,5 +266,15 @@ class OrderController(
     ): ResponseEntity<BaseResponse<OrderResponse>> {
         val order = orderService.setPickupPhoto(id, photoUrl)
         return ResponseEntity.ok(BaseResponse.success("Pickup photo updated successfully", order))
+    }
+
+    @PostMapping("/{id}/resolve-arrival-fee")
+    fun resolveArrivalFee(
+        @PathVariable id: Long,
+        @RequestParam(required = false) latitude: Double? = null,
+        @RequestParam(required = false) longitude: Double? = null
+    ): ResponseEntity<BaseResponse<OrderResponse>> {
+        val order = orderService.resolveArrivalFee(id, latitude, longitude)
+        return ResponseEntity.ok(BaseResponse.success("Delivery zone and fee calculated successfully", order))
     }
 }

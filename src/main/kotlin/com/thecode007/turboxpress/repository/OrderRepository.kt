@@ -42,14 +42,39 @@ interface OrderRepository : JpaRepository<Order, Long> {
     ): List<Order>
 
     @Query("""
+        SELECT DISTINCT o.driver.userId
+        FROM Order o
+        WHERE o.driver IS NOT NULL
+          AND o.status IN :statuses
+    """)
+    fun findActiveAssignedDriverIds(
+        @Param("statuses") statuses: Collection<OrderStatus>
+    ): List<java.util.UUID>
+
+    @Query("""
         SELECT DISTINCT o.pendingDriver.userId
         FROM Order o
         WHERE o.driver IS NULL
           AND o.pendingDriver IS NOT NULL
           AND o.status IN :statuses
-          AND o.pendingDriverRequestedAt >= :since
+          AND (o.pendingDriverByAdmin = true OR o.pendingDriverRequestedAt >= :since)
     """)
     fun findActivePendingDriverIds(
+        @Param("statuses") statuses: Collection<OrderStatus>,
+        @Param("since") since: java.time.Instant
+    ): List<java.util.UUID>
+
+    @Query("""
+        SELECT DISTINCT o.pendingDriver.userId
+        FROM Order o
+        WHERE o.driver IS NULL
+          AND o.pendingDriver IS NOT NULL
+          AND o.id <> :excludeOrderId
+          AND o.status IN :statuses
+          AND (o.pendingDriverByAdmin = true OR o.pendingDriverRequestedAt >= :since)
+    """)
+    fun findActivePendingDriverIdsExcludingOrder(
+        @Param("excludeOrderId") excludeOrderId: Long,
         @Param("statuses") statuses: Collection<OrderStatus>,
         @Param("since") since: java.time.Instant
     ): List<java.util.UUID>
@@ -74,11 +99,24 @@ interface OrderRepository : JpaRepository<Order, Long> {
     @Query("""
         UPDATE Order o
         SET o.pendingDriver = null,
-            o.pendingDriverRequestedAt = null
+            o.pendingDriverRequestedAt = null,
+            o.pendingDriverByAdmin = false
         WHERE o.driver IS NULL
           AND o.pendingDriver.userId = :driverId
     """)
     fun clearPendingDriverOffers(@Param("driverId") driverId: java.util.UUID): Int
+
+    @Modifying
+    @Query("""
+        UPDATE Order o
+        SET o.pendingDriver = null,
+            o.pendingDriverRequestedAt = null,
+            o.pendingDriverByAdmin = false
+        WHERE o.driver IS NULL
+          AND o.pendingDriver.userId = :driverId
+          AND o.pendingDriverByAdmin = false
+    """)
+    fun clearNonAdminPendingDriverOffers(@Param("driverId") driverId: java.util.UUID): Int
 
     @Query("""
         SELECT o.driver.userId, COUNT(o)

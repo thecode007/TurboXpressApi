@@ -57,14 +57,19 @@ class AdminDriverService(
         return Pair(start, end)
     }
 
+    private fun matchesTerritoryOrAll(profile: DriverProfile, territoryId: Long): Boolean {
+        val resolvedTerritoryId = profile.territory?.id ?: profile.user.territory?.id
+        return resolvedTerritoryId == null || resolvedTerritoryId == territoryId
+    }
+
     @Transactional(readOnly = true)
     fun getAllActiveDrivers(pageable: Pageable, search: String?, territoryId: Long? = null): PageResponse<DriverResponse> {
         // Fetch all driver profiles. For simplicity, we just filter by APPROVED status.
         val profiles = driverProfileRepository.findAllByVerificationStatus(VerificationStatus.APPROVED)
         
-        // Filter by territory if specified (e.g. territory-scoped admin)
+        // Filter by territory if specified (e.g. territory-scoped admin), including "All Territories" (null) drivers
         val territoryFiltered = if (territoryId != null) {
-            profiles.filter { (it.territory?.id ?: it.user.territory?.id) == territoryId }
+            profiles.filter { matchesTerritoryOrAll(it, territoryId) }
         } else {
             profiles
         }
@@ -124,7 +129,7 @@ class AdminDriverService(
         val profiles = driverProfileRepository.findAllApprovedOnlineDriversWithUser(onlineCutoff())
 
         val territoryFiltered = if (territoryId != null) {
-            profiles.filter { (it.territory?.id ?: it.user.territory?.id) == territoryId }
+            profiles.filter { matchesTerritoryOrAll(it, territoryId) }
         } else {
             profiles
         }

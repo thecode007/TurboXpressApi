@@ -27,6 +27,7 @@ class OrderService(
     private val appSettingRepository: com.thecode007.turboxpress.repository.AppSettingRepository,
     private val orderEventBroadcaster: OrderEventBroadcaster,
     private val driverLocationService: DriverLocationService,
+    private val pricingService: com.thecode007.turboxpress.routing.PricingService,
     private val entityManager: EntityManager,
     @org.springframework.beans.factory.annotation.Value("\${driver.online.stale-threshold-seconds:45}")
     private val staleThresholdSeconds: Long = 45,
@@ -58,9 +59,6 @@ class OrderService(
         val phone = request.customerPhone?.trim()?.takeIf { it.isNotEmpty() }
 
         if (phone == null) {
-            if (request.deliveryZoneId == null) {
-                throw IllegalArgumentException("Delivery zone is required when no customer phone is provided")
-            }
             val anonymous = if (currentCustomer != null && currentCustomer.phoneNumber.isNullOrBlank()) {
                 currentCustomer
             } else {
@@ -174,6 +172,7 @@ class OrderService(
                             if (driverProfile != null) {
                                 savedOrder.pendingDriver = driverProfile
                                 savedOrder.pendingDriverRequestedAt = java.time.Instant.now()
+                                savedOrder.pendingDriverByAdmin = true
                                 orderRepository.save(savedOrder)
                                 notificationService.notifyDriver(savedOrder.id, request.driverPhoneNumber)
                                 log.info("[createOrder] Delivery request sent to driver ${request.driverPhoneNumber} for ${orderType.name} order #${savedOrder.id}")
@@ -620,6 +619,7 @@ class OrderService(
 
         order.pendingDriver = newDriverProfile
         order.pendingDriverRequestedAt = now
+        order.pendingDriverByAdmin = true
 
         val savedOrder = orderRepository.save(order)
         val requestedDriverName = newDriverProfile.displayName ?: newDriverProfile.user.fullName
@@ -704,6 +704,7 @@ class OrderService(
 
             order.pendingDriver = newDriverProfile
             order.pendingDriverRequestedAt = now
+            order.pendingDriverByAdmin = true
             updatedOrders.add(order)
         }
 
@@ -728,7 +729,6 @@ class OrderService(
                     status = savedOrder.status.name
                 )
             }
-            notificationService.notifyDriver(savedOrder.id, driverPhoneNumber)
             orderEventBroadcaster.broadcast(
                 type = "DRIVER_REQUEST_SENT",
                 orderId = savedOrder.id,
@@ -738,6 +738,7 @@ class OrderService(
                 driverName = requestedDriverName
             )
         }
+        notificationService.notifyDriverBatch(savedOrders.mapNotNull { it.id }, driverPhoneNumber)
 
         return savedOrders.map { mapToResponse(it) }
     }
@@ -763,6 +764,8 @@ class OrderService(
     /**
      * Sends or rotates a pending delivery request for an unassigned food-delivery order:
      * - Keeps the order unassigned (`driver = null`) until the driver taps Accept.
+     * - Strictly limits automatic system offers to 1 order per driver (never offers to a driver
+     *   who already has an active delivery or another pending offer; only Admin can assign > 1).
      * - If the currently offered driver does not accept within [offerTimeoutSeconds] (or goes offline),
      *   records them in `declinedDriverIds` and moves on to the next nearest available idle driver.
      */
@@ -774,37 +777,68 @@ class OrderService(
         if (order.status !in activeOfferStatuses) return false
         val restaurantLocation = order.restaurant?.location ?: return false
 
+        // Do not overwrite or expire an explicit Admin request from the background auto-scheduler
+        if (order.pendingDriver != null && order.pendingDriverByAdmin) {
+            return true
+        }
+
         val now = java.time.Instant.now()
         val cutoff = onlineCutoff()
+        val activeDeliveryStatuses = listOf(
+            OrderStatus.ACCEPTED,
+            OrderStatus.PREPARING,
+            OrderStatus.READY_FOR_PICKUP,
+            OrderStatus.ON_THE_WAY
+        )
+        val activeAssignedDriverIds = orderRepository.findActiveAssignedDriverIds(activeDeliveryStatuses).toSet()
+        val offerCutoff = now.minusSeconds(offerTimeoutSeconds)
+        val busyPendingDriverIds = orderRepository.findActivePendingDriverIdsExcludingOrder(
+            excludeOrderId = order.id,
+            statuses = activeDeliveryStatuses,
+            since = offerCutoff
+        ).toSet()
 
         val currentPendingId = order.pendingDriver?.userId
         val currentPending = currentPendingId?.let { driverProfileRepository.findByUserIdWithUser(it).orElse(null) }
         if (currentPending != null) {
             val requestedAt = order.pendingDriverRequestedAt
-            val isExpired = requestedAt == null ||
+            val isTimedOut = requestedAt == null ||
                 java.time.Duration.between(requestedAt, now).seconds >= offerTimeoutSeconds ||
                 !currentPending.isEffectivelyOnline(cutoff)
+            val isBusyElsewhere = currentPending.status != DriverStatus.IDLE ||
+                currentPending.userId in activeAssignedDriverIds ||
+                currentPending.userId in busyPendingDriverIds
 
-            if (!isExpired) {
+            if (!isTimedOut && !isBusyElsewhere) {
                 return true
             }
 
-            val declined = parseDeclinedDriverIds(order.declinedDriverIds).toMutableSet()
-            declined.add(currentPending.userId)
-            order.declinedDriverIds = serializeDeclinedDriverIds(declined)
+            if (isTimedOut && !isBusyElsewhere) {
+                val declined = parseDeclinedDriverIds(order.declinedDriverIds).toMutableSet()
+                declined.add(currentPending.userId)
+                order.declinedDriverIds = serializeDeclinedDriverIds(declined)
+            }
             order.pendingDriver = null
             order.pendingDriverRequestedAt = null
+            order.pendingDriverByAdmin = false
             orderRepository.save(order)
 
             notificationService.notifyOfferExpired(order.id, currentPending.user.phoneNumber)
-            log.info("[AutoOffer] Offer on order #${order.id} expired for driver ${currentPending.user.phoneNumber}; moving to next available driver")
+            log.info("[AutoOffer] Offer on order #${order.id} released from driver ${currentPending.user.phoneNumber}; moving to next truly idle driver")
         } else if (order.pendingDriver != null) {
             order.pendingDriver = null
             order.pendingDriverRequestedAt = null
+            order.pendingDriverByAdmin = false
         }
 
-        val allCandidates = driverProfileRepository.findAllApprovedOnlineIdleDriversWithUser(cutoff)
-            .filter { it.currentLocation != null && canDriverServeOrder(it, order) }
+        // System auto-assign strictly picks ONLY drivers with 0 active orders and 0 pending offers
+        val eligibleCandidates = driverProfileRepository.findAllApprovedOnlineIdleDriversWithUser(cutoff)
+            .filter {
+                it.currentLocation != null &&
+                    canDriverServeOrder(it, order) &&
+                    it.userId !in activeAssignedDriverIds &&
+                    it.userId !in busyPendingDriverIds
+            }
             .sortedBy {
                 haversineMeters(
                     it.currentLocation!!.y, it.currentLocation!!.x,
@@ -812,29 +846,21 @@ class OrderService(
                 )
             }
 
-        if (allCandidates.isEmpty()) {
+        if (eligibleCandidates.isEmpty()) {
             return false
         }
 
-        val offerCutoff = now.minusSeconds(offerTimeoutSeconds)
-        val busyPendingDriverIds = orderRepository.findActivePendingDriverIds(
-            statuses = activeOfferStatuses,
-            since = offerCutoff
-        ).toSet()
-
         val declinedSet = parseDeclinedDriverIds(order.declinedDriverIds)
-
-        var chosenDriver = allCandidates.firstOrNull { it.userId !in declinedSet && it.userId !in busyPendingDriverIds }
-            ?: allCandidates.firstOrNull { it.userId !in declinedSet }
-
+        var chosenDriver = eligibleCandidates.firstOrNull { it.userId !in declinedSet }
         if (chosenDriver == null) {
-            // Every currently online driver has already timed out once; reset cycle so the order keeps retrying
+            // Every currently free driver has already timed out once; reset cycle among free drivers
             order.declinedDriverIds = null
-            chosenDriver = allCandidates.firstOrNull { it.userId !in busyPendingDriverIds } ?: allCandidates.first()
+            chosenDriver = eligibleCandidates.first()
         }
 
         order.pendingDriver = chosenDriver
         order.pendingDriverRequestedAt = now
+        order.pendingDriverByAdmin = false
         orderRepository.save(order)
 
         notificationService.notifyDriver(order.id, chosenDriver.user.phoneNumber)
@@ -856,6 +882,7 @@ class OrderService(
                 order.declinedDriverIds = serializeDeclinedDriverIds(declined)
                 order.pendingDriver = null
                 order.pendingDriverRequestedAt = null
+                order.pendingDriverByAdmin = false
                 val savedPending = orderRepository.save(order)
                 val isAuto = appSettingRepository.findById(1L).map { it.isAutoAssignEnabled }.orElse(true)
                 if (isAuto) {
@@ -925,8 +952,25 @@ class OrderService(
         log.info("[broadcastNextPendingOrder] Next order to broadcast: #${nextOrder.id} (status=${nextOrder.status})")
         println(">>> [broadcastNextPendingOrder] Next order: #${nextOrder.id} (status=${nextOrder.status})")
 
+        val activeDeliveryStatuses = listOf(
+            OrderStatus.ACCEPTED,
+            OrderStatus.PREPARING,
+            OrderStatus.READY_FOR_PICKUP,
+            OrderStatus.ON_THE_WAY
+        )
+        val activeAssignedDriverIds = orderRepository.findActiveAssignedDriverIds(activeDeliveryStatuses).toSet()
+        val busyPendingDriverIds = orderRepository.findActivePendingDriverIds(
+            statuses = activeDeliveryStatuses,
+            since = java.time.Instant.now().minusSeconds(offerTimeoutSeconds)
+        ).toSet()
+
+        // Manual broadcast strictly notifies ONLY drivers with 0 active orders and 0 pending offers
         val idleDrivers = driverProfileRepository.findAllApprovedOnlineIdleDriversWithUser(onlineCutoff())
-            .filter { canDriverServeOrder(it, nextOrder) }
+            .filter {
+                it.userId !in activeAssignedDriverIds &&
+                    it.userId !in busyPendingDriverIds &&
+                    canDriverServeOrder(it, nextOrder)
+            }
         val phones = idleDrivers.mapNotNull { it.user.phoneNumber }
         log.info("[broadcastNextPendingOrder] Found ${phones.size} ONLINE+IDLE driver(s): $phones")
         println(">>> [broadcastNextPendingOrder] Found ${phones.size} ONLINE+IDLE driver(s): $phones")
@@ -955,27 +999,52 @@ class OrderService(
 
         val user = userRepository.findByPhoneNumber(driverPhoneNumber)
             .orElseThrow { ResourceNotFoundException("User not found with phone: $driverPhoneNumber") }
-        val newDriverProfile = user.id?.let { driverProfileRepository.findByUserIdWithUser(it).orElse(null) }
+        val newDriverProfile = user.id?.let { driverProfileRepository.findByUserIdWithUserForUpdate(it).orElse(null) }
             ?: throw ResourceNotFoundException("Driver profile not found with phone: $driverPhoneNumber")
 
         val now = java.time.Instant.now()
         val isTargetedOffer = order.pendingDriver?.userId == newDriverProfile.userId
+        val isAdminOffer = isTargetedOffer && order.pendingDriverByAdmin
 
         if (order.pendingDriver != null && !isTargetedOffer) {
             val requestedAt = order.pendingDriverRequestedAt
-            val stillReserved = requestedAt != null && java.time.Duration.between(requestedAt, now).seconds < offerTimeoutSeconds
+            val stillReserved = order.pendingDriverByAdmin ||
+                (requestedAt != null && java.time.Duration.between(requestedAt, now).seconds < offerTimeoutSeconds)
             if (stillReserved) {
                 throw IllegalStateException("ORDER_ALREADY_TAKEN")
             }
         }
 
-        if (isTargetedOffer) {
+        val activeDeliveryStatuses = listOf(
+            OrderStatus.ACCEPTED,
+            OrderStatus.PREPARING,
+            OrderStatus.READY_FOR_PICKUP,
+            OrderStatus.ON_THE_WAY
+        )
+        val activeOrderCount = orderRepository.countByDriverIdAndStatusIn(newDriverProfile.userId, activeDeliveryStatuses)
+
+        if (isAdminOffer) {
             if (!newDriverProfile.user.isActive || newDriverProfile.verificationStatus != VerificationStatus.APPROVED) {
                 throw IllegalStateException("Driver account is not active and approved")
             }
             newDriverProfile.onlineStatus = OnlineStatus.ONLINE
         } else {
-            if (!newDriverProfile.isOnlineAndAvailable(onlineCutoff())) {
+            // System automatic offer OR manual broadcast: strictly enforce max 1 active order per driver
+            if (activeOrderCount >= 1L || newDriverProfile.status == DriverStatus.ON_DELIVERY) {
+                if (isTargetedOffer) {
+                    order.pendingDriver = null
+                    order.pendingDriverRequestedAt = null
+                    order.pendingDriverByAdmin = false
+                    orderRepository.save(order)
+                }
+                throw IllegalStateException("DRIVER_ALREADY_HAS_ACTIVE_ORDER")
+            }
+            if (isTargetedOffer) {
+                if (!newDriverProfile.user.isActive || newDriverProfile.verificationStatus != VerificationStatus.APPROVED) {
+                    throw IllegalStateException("Driver account is not active and approved")
+                }
+                newDriverProfile.onlineStatus = OnlineStatus.ONLINE
+            } else if (!newDriverProfile.isOnlineAndAvailable(onlineCutoff())) {
                 throw IllegalStateException("Driver is not online and available to accept orders")
             }
         }
@@ -990,6 +1059,7 @@ class OrderService(
         order.deliveryStatus = if (order.status == OrderStatus.ON_THE_WAY) DeliveryStatus.ON_THE_WAY else DeliveryStatus.ASSIGNED
         order.pendingDriver = null
         order.pendingDriverRequestedAt = null
+        order.pendingDriverByAdmin = false
         order.declinedDriverIds = null
 
         newDriverProfile.status = DriverStatus.ON_DELIVERY
@@ -997,6 +1067,9 @@ class OrderService(
         driverProfileRepository.save(newDriverProfile)
 
         val savedOrder = orderRepository.save(order)
+
+        // Release any other non-admin pending offers that might exist on this driver
+        orderRepository.clearNonAdminPendingDriverOffers(newDriverProfile.userId)
 
         savedOrder.restaurant?.owner?.phoneNumber?.let { notificationService.notifyFrontend(savedOrder.id, it) }
 
@@ -1021,6 +1094,172 @@ class OrderService(
             driverName = newDriverProfile.displayName ?: newDriverProfile.user.fullName
         )
         return response
+    }
+
+    @Transactional
+    fun acceptBroadcastOrdersBatch(orderIds: List<Long>, driverPhoneNumber: String): List<OrderResponse> {
+        val user = userRepository.findByPhoneNumber(driverPhoneNumber)
+            .orElseThrow { ResourceNotFoundException("User not found with phone: $driverPhoneNumber") }
+        val newDriverProfile = user.id?.let { driverProfileRepository.findByUserIdWithUserForUpdate(it).orElse(null) }
+            ?: throw ResourceNotFoundException("Driver profile not found with phone: $driverPhoneNumber")
+
+        if (!newDriverProfile.user.isActive || newDriverProfile.verificationStatus != VerificationStatus.APPROVED) {
+            throw IllegalStateException("Driver account is not active and approved")
+        }
+
+        val activeStatuses = listOf(
+            OrderStatus.ACCEPTED,
+            OrderStatus.PREPARING,
+            OrderStatus.READY_FOR_PICKUP,
+            OrderStatus.ON_THE_WAY
+        )
+        val terminalStatuses = setOf(OrderStatus.DELIVERED, OrderStatus.CANCELLED, OrderStatus.REJECTED)
+
+        val distinctIds = orderIds.distinct()
+        val requestedOrders = if (distinctIds.isNotEmpty()) {
+            val byId = orderRepository.findAllById(distinctIds).associateBy { it.id }
+            distinctIds.mapNotNull { byId[it] }
+        } else {
+            orderRepository.findPendingOffersForDriver(newDriverProfile.userId, activeStatuses)
+        }
+
+        if (requestedOrders.isEmpty()) {
+            throw ResourceNotFoundException("Orders not found: $orderIds")
+        }
+
+        val now = java.time.Instant.now()
+        val wasOnlineAndIdle = newDriverProfile.isOnlineAndAvailable(onlineCutoff())
+        var runningActiveCount = orderRepository.countByDriverIdAndStatusIn(newDriverProfile.userId, activeStatuses)
+
+        val alreadyAssignedToDriver = mutableListOf<Order>()
+        val ordersToAccept = mutableListOf<Order>()
+        var lastRejectionReason: String? = null
+
+        for (order in requestedOrders) {
+            if (order.status in terminalStatuses) {
+                lastRejectionReason = "Order is no longer active"
+                continue
+            }
+
+            if (order.driver != null) {
+                if (order.driver?.userId == newDriverProfile.userId) {
+                    alreadyAssignedToDriver.add(order)
+                } else {
+                    lastRejectionReason = "ORDER_ALREADY_TAKEN"
+                }
+                continue
+            }
+
+            val isTargetedOffer = order.pendingDriver?.userId == newDriverProfile.userId
+            val isAdminOffer = isTargetedOffer && order.pendingDriverByAdmin
+
+            if (order.pendingDriver != null && !isTargetedOffer) {
+                val requestedAt = order.pendingDriverRequestedAt
+                val stillReserved = order.pendingDriverByAdmin ||
+                    (requestedAt != null && java.time.Duration.between(requestedAt, now).seconds < offerTimeoutSeconds)
+                if (stillReserved) {
+                    lastRejectionReason = "ORDER_ALREADY_TAKEN"
+                    continue
+                }
+            }
+
+            if (!isAdminOffer) {
+                // System automatic or manual broadcast orders can NEVER give a driver > 1 active order
+                if (runningActiveCount >= 1L) {
+                    if (isTargetedOffer) {
+                        order.pendingDriver = null
+                        order.pendingDriverRequestedAt = null
+                        order.pendingDriverByAdmin = false
+                        orderRepository.save(order)
+                    }
+                    lastRejectionReason = "DRIVER_ALREADY_HAS_ACTIVE_ORDER"
+                    continue
+                }
+                if (!isTargetedOffer && !wasOnlineAndIdle) {
+                    lastRejectionReason = "Driver is not online and available to accept orders"
+                    continue
+                }
+            }
+
+            if (!canDriverServeOrder(newDriverProfile, order)) {
+                lastRejectionReason = "Driver territory does not match restaurant territory"
+                continue
+            }
+
+            ordersToAccept.add(order)
+            runningActiveCount++
+        }
+
+        if (ordersToAccept.isEmpty() && alreadyAssignedToDriver.isEmpty()) {
+            throw IllegalStateException(lastRejectionReason ?: "ORDER_ALREADY_TAKEN")
+        }
+
+        val savedAcceptedById = if (ordersToAccept.isNotEmpty()) {
+            newDriverProfile.onlineStatus = OnlineStatus.ONLINE
+            newDriverProfile.status = DriverStatus.ON_DELIVERY
+            newDriverProfile.recordHeartbeat(now)
+            driverProfileRepository.save(newDriverProfile)
+
+            val broadcastPoolOrderIds = mutableSetOf<Long>()
+            for (order in ordersToAccept) {
+                if (order.pendingDriver == null) {
+                    broadcastPoolOrderIds.add(order.id)
+                }
+                order.driver = newDriverProfile
+                order.deliveryStatus = if (order.status == OrderStatus.ON_THE_WAY) {
+                    DeliveryStatus.ON_THE_WAY
+                } else {
+                    DeliveryStatus.ASSIGNED
+                }
+                order.pendingDriver = null
+                order.pendingDriverRequestedAt = null
+                order.pendingDriverByAdmin = false
+                order.declinedDriverIds = null
+            }
+
+            val savedOrders = orderRepository.saveAll(ordersToAccept)
+            orderRepository.clearNonAdminPendingDriverOffers(newDriverProfile.userId)
+            val otherDriverPhones = if (broadcastPoolOrderIds.isNotEmpty()) {
+                driverProfileRepository.findAllApprovedOnlineIdleDriversWithUser(onlineCutoff())
+                    .mapNotNull { it.user.phoneNumber }
+            } else {
+                emptyList()
+            }
+            val resolvedDriverName = newDriverProfile.displayName ?: newDriverProfile.user.fullName
+
+            for (savedOrder in savedOrders) {
+                savedOrder.restaurant?.owner?.phoneNumber?.let {
+                    notificationService.notifyFrontend(savedOrder.id, it)
+                }
+                if (savedOrder.id in broadcastPoolOrderIds) {
+                    notificationService.notifyBroadcastOrderTaken(savedOrder.id, driverPhoneNumber, otherDriverPhones)
+                }
+                orderEventBroadcaster.broadcast(
+                    type = "DRIVER_ASSIGNED",
+                    orderId = savedOrder.id!!,
+                    status = savedOrder.status.name,
+                    customerName = savedOrder.customer.fullName,
+                    restaurantName = savedOrder.restaurant?.name ?: savedOrder.orderType.name.replace('_', ' '),
+                    driverName = resolvedDriverName
+                )
+            }
+
+            if (broadcastPoolOrderIds.isNotEmpty()) {
+                val isAuto = appSettingRepository.findById(1L).map { it.isAutoAssignEnabled }.orElse(true)
+                if (!isAuto) {
+                    broadcastNextPendingOrder()
+                }
+            }
+
+            savedOrders.associateBy { it.id }
+        } else {
+            emptyMap()
+        }
+
+        val alreadyById = alreadyAssignedToDriver.associateBy { it.id }
+        return requestedOrders.mapNotNull { req ->
+            (savedAcceptedById[req.id] ?: alreadyById[req.id])?.let { mapToResponse(it) }
+        }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -1107,8 +1346,14 @@ class OrderService(
             order.pendingDriver?.user?.phoneNumber?.let { pendingPhone ->
                 notificationService.notifyOfferExpired(order.id, pendingPhone)
             }
+            if (status == OrderStatus.CANCELLED || status == OrderStatus.REJECTED) {
+                order.driver?.user?.phoneNumber?.let { driverPhone ->
+                    notificationService.notifyDriverOrderCancelled(order.id, driverPhone)
+                }
+            }
             order.pendingDriver = null
             order.pendingDriverRequestedAt = null
+            order.pendingDriverByAdmin = false
             order.declinedDriverIds = null
             releaseDriverIfNoActiveOrders(order.driver, order.id)
         }
@@ -1142,6 +1387,106 @@ class OrderService(
         return response
     }
 
+    /**
+     * Identifies the delivery zone from the driver's GPS location when arriving at the customer
+     * (snapping to the nearest active zone if outside drawn polygons), saves the zone & doorstep
+     * coordinates on the customer, and calculates the delivery fee from the restaurant to the
+     * zone centroid so the customer can pay the calculated fee before the order is marked DELIVERED.
+     */
+    @Transactional
+    fun resolveArrivalFee(orderId: Long, latitude: Double? = null, longitude: Double? = null): OrderResponse {
+        val order = orderRepository.findById(orderId)
+            .orElseThrow { ResourceNotFoundException("Order not found: $orderId") }
+
+        val fallbackCoords = order.driver?.let {
+            driverLocationService.getLatestCoordinates(it.userId, it.currentLocation)
+        }
+        val arrivalLat = latitude ?: fallbackCoords?.first
+        val arrivalLng = longitude ?: fallbackCoords?.second
+        if (arrivalLat == null || arrivalLng == null) {
+            throw IllegalArgumentException("Driver GPS location is unavailable. Please enable location services and try again.")
+        }
+
+        val geometryFactory = org.locationtech.jts.geom.GeometryFactory(
+            org.locationtech.jts.geom.PrecisionModel(),
+            4326
+        )
+        val point = geometryFactory.createPoint(org.locationtech.jts.geom.Coordinate(arrivalLng, arrivalLat))
+
+        val containingZones = deliveryZoneRepository.findActiveZonesContainingPoint(point)
+        val matchedZone = containingZones.firstOrNull() ?: run {
+            val activeZones = deliveryZoneRepository.findByIsActiveTrue()
+            if (activeZones.isEmpty()) {
+                throw ResourceNotFoundException("No active delivery zones are configured")
+            }
+            activeZones.minByOrNull { zone ->
+                val nearest = org.locationtech.jts.operation.distance.DistanceOp.nearestPoints(zone.polygon, point)[0]
+                haversineMeters(arrivalLat, arrivalLng, nearest.y, nearest.x)
+            }!!
+        }
+
+        val customer = order.customer
+        customer.deliveryZone = matchedZone
+        customer.latitude = arrivalLat
+        customer.longitude = arrivalLng
+        customerRepository.save(customer)
+
+        val setting = appSettingRepository.findById(1L).orElse(null)
+        val actualPricePerKm = (setting?.pricePerKm ?: 1.5).let { if (it > 0.0) it else 1.5 }
+        val baseFare = setting?.baseFare ?: 0.0
+
+        val originLat = order.restaurant?.location?.y
+        val originLng = order.restaurant?.location?.x
+        val zoneCentroid = matchedZone.polygon.centroid
+        val targetLat = zoneCentroid.y
+        val targetLng = zoneCentroid.x
+
+        val (calculatedFee, distanceKm) = if (originLat != null && originLng != null) {
+            try {
+                pricingService.calculateDeliveryPrice(
+                    driverLat = originLat,
+                    driverLon = originLng,
+                    customerLat = targetLat,
+                    customerLon = targetLng,
+                    pricePerKm = actualPricePerKm
+                )
+            } catch (e: com.thecode007.turboxpress.routing.UnroutableLocationException) {
+                log.warn("[resolveArrivalFee] GraphHopper fallback to haversine for order #${order.id} (zone=${matchedZone.name}): ${e.message}")
+                val straightKm = haversineMeters(originLat, originLng, targetLat, targetLng) / 1000.0
+                val rawPrice = baseFare + (straightKm * actualPricePerKm)
+                val roundedPrice = java.math.BigDecimal(rawPrice)
+                    .setScale(2, java.math.RoundingMode.HALF_EVEN)
+                    .toDouble()
+                Pair(roundedPrice, straightKm)
+            }
+        } else {
+            val roundedBase = java.math.BigDecimal(baseFare)
+                .setScale(2, java.math.RoundingMode.HALF_EVEN)
+                .toDouble()
+            Pair(roundedBase, 0.0)
+        }
+
+        order.deliveryFee = calculatedFee
+        order.routeDistanceKm = distanceKm
+        val savedOrder = orderRepository.save(order)
+
+        savedOrder.restaurant?.owner?.phoneNumber?.let { ownerPhone ->
+            notificationService.notifyOwnerDeliveryFeeCalculated(savedOrder.id, ownerPhone, calculatedFee)
+        }
+        orderEventBroadcaster.broadcast(
+            type = "ORDER_UPDATED",
+            orderId = savedOrder.id,
+            status = savedOrder.status.name,
+            customerName = savedOrder.customer.fullName,
+            restaurantName = savedOrder.restaurant?.name ?: savedOrder.orderType.name.replace('_', ' ')
+        )
+
+        log.info(
+            "[resolveArrivalFee] Order #${savedOrder.id}: resolved zone='${matchedZone.name}' (id=${matchedZone.id}), fee=$calculatedFee, distanceKm=$distanceKm from GPS=($arrivalLat, $arrivalLng)"
+        )
+        return mapToResponse(savedOrder, includeItems = true, includePolygon = true)
+    }
+
     /** Evict cached work pages when delivery status changes (e.g. DELIVERED). */
     @CacheEvict(value = ["driver-work-pages"], allEntries = true)
     @Transactional
@@ -1170,6 +1515,9 @@ class OrderService(
                 order.status = OrderStatus.ON_THE_WAY
             }
             DeliveryStatus.DELIVERED -> {
+                if (order.orderType == OrderType.FOOD_DELIVERY && order.customer.deliveryZone == null) {
+                    throw IllegalArgumentException("Delivery zone and fee must be calculated upon arrival before marking order as delivered")
+                }
                 if (order.acceptedAt == null) order.acceptedAt = order.createdAt
                 if (order.readyAt == null) order.readyAt = order.pickedUpAt ?: order.driverArrivedAtRestaurantAt ?: now
                 if (order.deliveredAt == null) order.deliveredAt = now
@@ -1234,7 +1582,47 @@ class OrderService(
             driverLocationService.recordHeartbeat(driverId)
         }
 
-        val combined = assignedOrders + pendingOffers
+        // Only Admin-assigned offers can stack when the driver already has an active delivery or multiple offers
+        val validPendingOffers = if (assignedOrders.isNotEmpty()) {
+            val staleNonAdmin = pendingOffers.filterNot { it.pendingDriverByAdmin }
+            if (staleNonAdmin.isNotEmpty()) {
+                staleNonAdmin.forEach {
+                    it.pendingDriver = null
+                    it.pendingDriverRequestedAt = null
+                    it.pendingDriverByAdmin = false
+                }
+                orderRepository.saveAll(staleNonAdmin)
+            }
+            pendingOffers.filter { it.pendingDriverByAdmin }
+        } else {
+            val adminOffers = pendingOffers.filter { it.pendingDriverByAdmin }
+            if (adminOffers.isNotEmpty()) {
+                val extraNonAdmin = pendingOffers.filterNot { it.pendingDriverByAdmin }
+                if (extraNonAdmin.isNotEmpty()) {
+                    extraNonAdmin.forEach {
+                        it.pendingDriver = null
+                        it.pendingDriverRequestedAt = null
+                        it.pendingDriverByAdmin = false
+                    }
+                    orderRepository.saveAll(extraNonAdmin)
+                }
+                adminOffers
+            } else {
+                val kept = pendingOffers.take(1)
+                val extras = pendingOffers.drop(1)
+                if (extras.isNotEmpty()) {
+                    extras.forEach {
+                        it.pendingDriver = null
+                        it.pendingDriverRequestedAt = null
+                        it.pendingDriverByAdmin = false
+                    }
+                    orderRepository.saveAll(extras)
+                }
+                kept
+            }
+        }
+
+        val combined = assignedOrders + validPendingOffers
         if (combined.isNotEmpty()) {
             return combined.map { mapToResponse(it) }
         }
@@ -1306,7 +1694,7 @@ class OrderService(
 
     private fun canDriverServeOrder(driverProfile: DriverProfile, order: Order): Boolean {
         val restaurantTerritoryId = order.restaurant?.territory?.id ?: return true
-        val driverTerritoryId = driverProfile.territory?.id ?: driverProfile.user.territory?.id
+        val driverTerritoryId = driverProfile.territory?.id ?: driverProfile.user.territory?.id ?: return true
         return driverTerritoryId == restaurantTerritoryId
     }
 
@@ -1351,6 +1739,7 @@ class OrderService(
             driverFullName = order.driver?.displayName ?: order.driver?.user?.fullName,
             driverId = order.driver?.userId?.toString(),
             pendingDriverPhoneNumber = order.pendingDriver?.user?.phoneNumber,
+            pendingDriverByAdmin = order.pendingDriverByAdmin,
             status = order.status,
             deliveryStatus = order.deliveryStatus,
             driverArrivedAtRestaurantAt = order.driverArrivedAtRestaurantAt,
