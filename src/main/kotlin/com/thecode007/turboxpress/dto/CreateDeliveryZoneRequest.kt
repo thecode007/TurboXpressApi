@@ -8,6 +8,8 @@ data class CreateDeliveryZoneRequest(
     @field:NotBlank(message = "Name is required")
     val name: String,
 
+    val nameAr: String? = null,
+
     @field:NotBlank(message = "WKT Polygon is required")
     val wktPolygon: String,
 

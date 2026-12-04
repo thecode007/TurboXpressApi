@@ -20,6 +20,7 @@ open class BaseUserPrincipal(
     override fun getRoleNames(): Set<String> = user.roles.map { it.roleName }.toSet()
     override fun getTerritoryId(): Long? = user.territory?.id
     override fun getTerritoryName(): String? = user.territory?.name
+    override fun getPreferredLanguage(): String = user.preferredLanguage
     override fun getPermissions(): Set<String> = emptySet()
     override fun getContext(): Map<String, Any> {
         val ctx = mutableMapOf<String, Any>()

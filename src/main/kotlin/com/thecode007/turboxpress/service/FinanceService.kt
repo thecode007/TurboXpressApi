@@ -12,6 +12,7 @@ import com.thecode007.turboxpress.repository.UserRepository
 import com.thecode007.turboxpress.repository.OrderRepository
 import com.thecode007.turboxpress.repository.RestaurantRepository
 import com.thecode007.turboxpress.repository.AppSettingRepository
+import com.thecode007.turboxpress.security.LanguageResolver
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
 import java.math.BigDecimal
@@ -300,7 +301,7 @@ class FinanceService(
                 status = it.status,
                 isSettledDriver = it.isSettledDriver,
                 orderType = it.orderType.name,
-                deliveryZoneName = it.customer.deliveryZone?.name
+                deliveryZoneName = it.customer.deliveryZone?.localizedName(LanguageResolver.resolveCurrentLanguage())
             )
         }
 

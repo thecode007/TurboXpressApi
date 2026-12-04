@@ -6,6 +6,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 data class UpdateDeliveryZoneRequest(
     val name: String? = null,
 
+    val nameAr: String? = null,
+
     val wktPolygon: String? = null,
 
     val isActive: Boolean? = null,

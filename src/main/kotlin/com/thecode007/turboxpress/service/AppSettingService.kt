@@ -11,8 +11,7 @@ import org.springframework.transaction.annotation.Transactional
 
 @Service
 class AppSettingService(
-    private val appSettingRepository: AppSettingRepository,
-    @org.springframework.context.annotation.Lazy private val orderService: OrderService
+    private val appSettingRepository: AppSettingRepository
 ) {
 
     @Transactional
@@ -42,15 +41,10 @@ class AppSettingService(
         setting.driverSubscriptionFee = request.driverSubscriptionFee
         setting.pricePerKm = request.pricePerKm
         setting.baseFare = request.baseFare
-        val wasAutoAssignEnabled = setting.isAutoAssignEnabled
         setting.isAutoAssignEnabled = request.isAutoAssignEnabled
         
         val saved = appSettingRepository.save(setting)
 
-        // Trigger manual broadcast queue if switched to manual (auto-assign disabled)
-        if (wasAutoAssignEnabled && !saved.isAutoAssignEnabled) {
-            orderService.broadcastNextPendingOrder()
-        }
         return AppSettingResponse(
             deliveryProfitPercent = saved.deliveryProfitPercent,
             restaurantSubscriptionFee = saved.restaurantSubscriptionFee,

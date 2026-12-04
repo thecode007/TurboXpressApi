@@ -378,39 +378,7 @@ class NotificationService(
     }
 
     fun broadcastOrderToDrivers(orderId: Long?, driverPhoneNumbers: List<String>) {
-        if (orderId == null || driverPhoneNumbers.isEmpty()) return
-        try {
-            val messages = driverPhoneNumbers.map { phone ->
-                val sanitizedPhone = phone.replace(Regex("[^a-zA-Z0-9-_.~%]"), "")
-                val topic = "driver_$sanitizedPhone"
-                val locale = getUserLocale(phone)
-                val title = getLocalizedMessage("notification.BROADCAST_ORDER.title", locale)
-                val body = getLocalizedMessage("notification.BROADCAST_ORDER.body", locale, orderId.toString())
-
-                val androidConfig = AndroidConfig.builder()
-                    .setPriority(AndroidConfig.Priority.HIGH)
-                    .build()
-                val apnsConfig = buildAlertApnsConfig(title, body)
-
-                Message.builder()
-                    .setTopic(topic)
-                    .setAndroidConfig(androidConfig)
-                    .setApnsConfig(apnsConfig)
-                    .putData("orderId", orderId.toString())
-                    .putData("type", "BROADCAST_ORDER")
-                    .build()
-            }
-            val batchResponse = FirebaseMessaging.getInstance().sendEach(messages)
-            val failed = batchResponse.responses.filter { !it.isSuccessful }
-            if (failed.isEmpty()) {
-                println("Broadcasted order #$orderId to ${messages.size} driver(s) successfully.")
-            } else {
-                println("Broadcasted order #$orderId: ${batchResponse.successCount} succeeded, ${failed.size} failed.")
-                failed.forEach { println("  FCM send failure: ${it.exception?.message}") }
-            }
-        } catch (e: Exception) {
-            println("Failed to broadcast order $orderId: ${e.message}")
-        }
+        // Manual broadcast notifications are disabled.
     }
 
     fun notifyOfferExpired(orderId: Long?, driverPhoneNumber: String?) {

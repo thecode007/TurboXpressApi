@@ -5,6 +5,7 @@ import com.thecode007.turboxpress.dto.DeliveryZoneResponse
 import com.thecode007.turboxpress.dto.UpdateDeliveryZoneRequest
 import com.thecode007.turboxpress.entity.DeliveryZone
 import com.thecode007.turboxpress.repository.DeliveryZoneRepository
+import com.thecode007.turboxpress.security.LanguageResolver
 import jakarta.annotation.PostConstruct
 import org.locationtech.jts.geom.Coordinate
 import org.locationtech.jts.geom.GeometryFactory
@@ -49,29 +50,37 @@ class DeliveryZoneService(
     }
 
     @org.springframework.transaction.annotation.Transactional(readOnly = true)
-    @Cacheable(value = ["zones"])
-    fun getAllDeliveryZones(): List<DeliveryZoneResponse> {
-        return deliveryZoneRepository.findAll().map { DeliveryZoneResponse.from(it) }
+    @Cacheable(value = ["zones"], key = "#language")
+    fun getAllDeliveryZones(language: String = LanguageResolver.resolveCurrentLanguage()): List<DeliveryZoneResponse> {
+        val normalized = LanguageResolver.normalize(language)
+        return deliveryZoneRepository.findAll().map { DeliveryZoneResponse.from(it, normalized) }
     }
 
     @CacheEvict(value = ["zones"], allEntries = true)
     fun createDeliveryZone(request: CreateDeliveryZoneRequest): DeliveryZoneResponse {
-        log.info("Creating delivery zone: name='{}', isActive={}, wktPolygon='{}'",
-            request.name, request.isActive, request.wktPolygon)
+        val normalizedName = request.name.trim()
+        val normalizedNameAr = request.nameAr?.trim()?.takeIf { it.isNotEmpty() }
+        log.info("Creating delivery zone: name='{}', nameAr='{}', isActive={}, wktPolygon='{}'",
+            normalizedName, normalizedNameAr, request.isActive, request.wktPolygon)
 
-        if (deliveryZoneRepository.existsByName(request.name)) {
-            log.warn("Cannot create delivery zone: name '{}' already exists", request.name)
-            throw IllegalArgumentException("A delivery zone with name '${request.name}' already exists")
+        if (deliveryZoneRepository.existsByName(normalizedName)) {
+            log.warn("Cannot create delivery zone: name '{}' already exists", normalizedName)
+            throw IllegalArgumentException("A delivery zone with name '$normalizedName' already exists")
+        }
+        if (normalizedNameAr != null && deliveryZoneRepository.existsByNameAr(normalizedNameAr)) {
+            log.warn("Cannot create delivery zone: nameAr '{}' already exists", normalizedNameAr)
+            throw IllegalArgumentException("A delivery zone with Arabic name '$normalizedNameAr' already exists")
         }
 
         val polygon = parseWkt(request.wktPolygon)
-        logGeometryDetails("Create zone '${request.name}'", polygon)
+        logGeometryDetails("Create zone '$normalizedName'", polygon)
 
         // Ensure sequence is aligned with MAX(id) to prevent duplicate key constraint violations
         syncSequence()
 
         val zone = DeliveryZone(
-            name = request.name,
+            name = normalizedName,
+            nameAr = normalizedNameAr,
             isActive = request.isActive,
             polygon = polygon
         )
@@ -79,19 +88,21 @@ class DeliveryZoneService(
         val savedZone = try {
             deliveryZoneRepository.save(zone)
         } catch (e: Exception) {
-            log.error("Failed to persist delivery zone '{}' to database: {}", request.name, e.message, e)
+            log.error("Failed to persist delivery zone '{}' to database: {}", normalizedName, e.message, e)
             throw e
         }
 
-        log.info("Successfully created delivery zone id={}, name='{}', verticesCount={}",
-            savedZone.id, savedZone.name, savedZone.polygon.numPoints)
-        return DeliveryZoneResponse.from(savedZone)
+        log.info("Successfully created delivery zone id={}, name='{}', nameAr='{}', verticesCount={}",
+            savedZone.id, savedZone.name, savedZone.nameAr, savedZone.polygon.numPoints)
+        return DeliveryZoneResponse.from(savedZone, LanguageResolver.resolveCurrentLanguage())
     }
 
     @CacheEvict(value = ["zones"], allEntries = true)
     fun updateDeliveryZone(id: Long, request: UpdateDeliveryZoneRequest): DeliveryZoneResponse {
-        log.info("Updating delivery zone id={}: name='{}', isActive={}, wktPolygon='{}'",
-            id, request.name, request.isActive, request.wktPolygon)
+        val normalizedName = request.name?.trim()?.takeIf { it.isNotEmpty() }
+        val normalizedNameAr = request.nameAr?.trim()?.takeIf { it.isNotEmpty() }
+        log.info("Updating delivery zone id={}: name='{}', nameAr='{}', isActive={}, wktPolygon='{}'",
+            id, normalizedName, normalizedNameAr, request.isActive, request.wktPolygon)
 
         val zone = deliveryZoneRepository.findById(id)
             .orElseThrow {
@@ -99,12 +110,19 @@ class DeliveryZoneService(
                 IllegalArgumentException("Delivery zone not found with id: $id")
             }
 
-        if (request.name != null && deliveryZoneRepository.existsByNameAndIdNot(request.name, id)) {
-            log.warn("Cannot update delivery zone id={}: name '{}' already exists for another zone", id, request.name)
-            throw IllegalArgumentException("A delivery zone with name '${request.name}' already exists")
+        if (normalizedName != null && deliveryZoneRepository.existsByNameAndIdNot(normalizedName, id)) {
+            log.warn("Cannot update delivery zone id={}: name '{}' already exists for another zone", id, normalizedName)
+            throw IllegalArgumentException("A delivery zone with name '$normalizedName' already exists")
+        }
+        if (normalizedNameAr != null && deliveryZoneRepository.existsByNameArAndIdNot(normalizedNameAr, id)) {
+            log.warn("Cannot update delivery zone id={}: nameAr '{}' already exists for another zone", id, normalizedNameAr)
+            throw IllegalArgumentException("A delivery zone with Arabic name '$normalizedNameAr' already exists")
         }
 
-        request.name?.let { zone.name = it }
+        normalizedName?.let { zone.name = it }
+        if (request.nameAr != null) {
+            zone.nameAr = normalizedNameAr
+        }
         request.isActive?.let { zone.isActive = it }
         request.wktPolygon?.let {
             val polygon = parseWkt(it)
@@ -119,8 +137,8 @@ class DeliveryZoneService(
             throw e
         }
 
-        log.info("Successfully updated delivery zone id={}, name='{}'", savedZone.id, savedZone.name)
-        return DeliveryZoneResponse.from(savedZone)
+        log.info("Successfully updated delivery zone id={}, name='{}', nameAr='{}'", savedZone.id, savedZone.name, savedZone.nameAr)
+        return DeliveryZoneResponse.from(savedZone, LanguageResolver.resolveCurrentLanguage())
     }
 
     @CacheEvict(value = ["zones"], allEntries = true)

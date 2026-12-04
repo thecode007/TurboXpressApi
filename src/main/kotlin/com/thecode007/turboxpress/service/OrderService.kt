@@ -4,6 +4,7 @@ import com.thecode007.turboxpress.dto.*
 import com.thecode007.turboxpress.entity.*
 import com.thecode007.turboxpress.exception.ResourceNotFoundException
 import com.thecode007.turboxpress.repository.*
+import com.thecode007.turboxpress.security.LanguageResolver
 import jakarta.persistence.EntityManager
 import org.slf4j.LoggerFactory
 import org.springframework.cache.annotation.CacheEvict
@@ -1759,7 +1760,7 @@ class OrderService(
             customerName = customer.fullName,
             customerPhone = customer.phoneNumber ?: "",
             deliveryZoneId = customer.deliveryZone?.id,
-            deliveryZoneName = customer.deliveryZone?.name,
+            deliveryZoneName = customer.deliveryZone?.localizedName(LanguageResolver.resolveCurrentLanguage()),
             deliveryZonePolygon = zonePolygon,
             latitude = effectiveLat,
             longitude = effectiveLng,

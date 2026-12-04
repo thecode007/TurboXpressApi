@@ -5,6 +5,7 @@ import com.thecode007.turboxpress.dto.CustomerSearchResponse
 import com.thecode007.turboxpress.dto.UpdateCustomerRequest
 import com.thecode007.turboxpress.repository.CustomerRepository
 import com.thecode007.turboxpress.repository.DeliveryZoneRepository
+import com.thecode007.turboxpress.security.LanguageResolver
 import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.*
 
@@ -74,7 +75,7 @@ class CustomerController(
         fullName = fullName ?: "",
         phoneNumber = phoneNumber ?: "",
         deliveryZoneId = deliveryZone?.id,
-        deliveryZoneName = deliveryZone?.name,
+        deliveryZoneName = deliveryZone?.localizedName(LanguageResolver.resolveCurrentLanguage()),
         latitude = latitude,
         longitude = longitude,
         detailedAddress = detailedAddress

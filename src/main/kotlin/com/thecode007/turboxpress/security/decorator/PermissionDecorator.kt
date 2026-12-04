@@ -17,4 +17,5 @@ interface PermissionDecorator : UserDetails {
     fun getRoleNames(): Set<String>
     fun getTerritoryId(): Long? = null
     fun getTerritoryName(): String? = null
+    fun getPreferredLanguage(): String = "en"
 }

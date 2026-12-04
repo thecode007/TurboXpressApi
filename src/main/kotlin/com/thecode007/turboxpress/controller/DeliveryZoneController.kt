@@ -4,6 +4,7 @@ import com.thecode007.turboxpress.dto.BaseResponse
 import com.thecode007.turboxpress.dto.CreateDeliveryZoneRequest
 import com.thecode007.turboxpress.dto.DeliveryZoneResponse
 import com.thecode007.turboxpress.dto.UpdateDeliveryZoneRequest
+import com.thecode007.turboxpress.security.LanguageResolver
 import com.thecode007.turboxpress.service.DeliveryZoneService
 import jakarta.validation.Valid
 import org.slf4j.LoggerFactory
@@ -20,8 +21,10 @@ class DeliveryZoneController(
     private val log = LoggerFactory.getLogger(DeliveryZoneController::class.java)
 
     @GetMapping
-    fun getAllDeliveryZones(): ResponseEntity<BaseResponse<List<DeliveryZoneResponse>>> {
-        val zones = deliveryZoneService.getAllDeliveryZones()
+    fun getAllDeliveryZones(
+        @RequestParam(required = false) lang: String?
+    ): ResponseEntity<BaseResponse<List<DeliveryZoneResponse>>> {
+        val zones = deliveryZoneService.getAllDeliveryZones(LanguageResolver.resolveCurrentLanguage(lang))
         return ResponseEntity.ok(BaseResponse.success("Delivery zones retrieved successfully", zones))
     }
 
@@ -66,8 +69,10 @@ class MerchantDeliveryZoneController(
     private val deliveryZoneService: DeliveryZoneService
 ) {
     @GetMapping
-    fun getAllDeliveryZones(): ResponseEntity<BaseResponse<List<DeliveryZoneResponse>>> {
-        val zones = deliveryZoneService.getAllDeliveryZones()
+    fun getAllDeliveryZones(
+        @RequestParam(required = false) lang: String?
+    ): ResponseEntity<BaseResponse<List<DeliveryZoneResponse>>> {
+        val zones = deliveryZoneService.getAllDeliveryZones(LanguageResolver.resolveCurrentLanguage(lang))
         return ResponseEntity.ok(BaseResponse.success("Delivery zones retrieved successfully", zones))
     }
 }

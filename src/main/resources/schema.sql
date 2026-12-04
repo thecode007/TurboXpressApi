@@ -54,9 +54,12 @@ CREATE TABLE IF NOT EXISTS owners (
 CREATE TABLE IF NOT EXISTS delivery_zones (
     id BIGSERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL UNIQUE,
+    name_ar VARCHAR(255),
     is_active BOOLEAN DEFAULT TRUE,
     polygon geometry(Polygon, 4326) NOT NULL
 );
+
+ALTER TABLE delivery_zones ADD COLUMN IF NOT EXISTS name_ar VARCHAR(255);
 
 -- Create restaurants table
 CREATE TABLE IF NOT EXISTS restaurants (
@@ -253,9 +256,12 @@ CREATE TABLE IF NOT EXISTS owners (
 CREATE TABLE IF NOT EXISTS delivery_zones (
     id BIGSERIAL PRIMARY KEY,
     name VARCHAR(255) NOT NULL UNIQUE,
+    name_ar VARCHAR(255),
     is_active BOOLEAN DEFAULT TRUE,
     polygon geometry(Polygon, 4326) NOT NULL
 );
+
+ALTER TABLE delivery_zones ADD COLUMN IF NOT EXISTS name_ar VARCHAR(255);
 
 -- Create restaurants table
 CREATE TABLE IF NOT EXISTS restaurants (

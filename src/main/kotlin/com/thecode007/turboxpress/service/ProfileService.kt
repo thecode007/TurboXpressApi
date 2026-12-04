@@ -19,7 +19,6 @@ class ProfileService(
     private val driverOnlineTrackingService: DriverOnlineTrackingService,
     private val orderEventBroadcaster: OrderEventBroadcaster,
     private val driverDeletionService: DriverDeletionService,
-    @org.springframework.context.annotation.Lazy private val orderService: OrderService,
     @org.springframework.beans.factory.annotation.Value("\${driver.online.stale-threshold-seconds:45}")
     private val staleThresholdSeconds: Long = 45
 ) {
@@ -215,7 +214,6 @@ class ProfileService(
                         status = "ONLINE",
                         driverName = profile.displayName ?: profile.user.fullName
                     )
-                    orderService.broadcastNextPendingOrder()
                 }
             }
             com.thecode007.turboxpress.entity.OnlineStatus.OFFLINE -> {

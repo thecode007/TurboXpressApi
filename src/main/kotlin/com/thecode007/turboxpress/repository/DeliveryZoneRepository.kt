@@ -16,4 +16,8 @@ interface DeliveryZoneRepository : JpaRepository<DeliveryZone, Long> {
     fun existsByName(name: String): Boolean
 
     fun existsByNameAndIdNot(name: String, id: Long): Boolean
+
+    fun existsByNameAr(nameAr: String): Boolean
+
+    fun existsByNameArAndIdNot(nameAr: String, id: Long): Boolean
 }
