@@ -243,14 +243,12 @@ class OrderService(
                 savedOrder.items.addAll(orderItems)
                 val finalOrder = orderRepository.save(savedOrder)
 
-                // Trigger immediate offer (auto mode) or broadcast (manual mode)
+                // Trigger immediate offer in auto mode only; in manual mode wait for admin to send a request
                 val isAuto = appSettingRepository.findById(1L).map { it.isAutoAssignEnabled }.orElse(true)
                 log.info("[createOrder] Food Delivery order #${finalOrder.id} created. isAutoAssign=$isAuto")
                 entityManager.flush()
                 if (isAuto) {
                     processSingleOrderAutoOffer(finalOrder.id)
-                } else {
-                    broadcastNextPendingOrder()
                 }
 
                 val response = mapToResponse(finalOrder)
@@ -1626,19 +1624,6 @@ class OrderService(
         val combined = assignedOrders + validPendingOffers
         if (combined.isNotEmpty()) {
             return combined.map { mapToResponse(it) }
-        }
-
-        // Fallback: If in manual mode, and driver is ONLINE & IDLE, serve the broadcast queue top item
-        val setting = appSettingRepository.findById(1L).orElse(null)
-        if (setting != null && !setting.isAutoAssignEnabled) {
-            if (driverProfile != null && driverProfile.isOnlineAndAvailable(onlineCutoff())) {
-                val broadcastStatuses = listOf(OrderStatus.ACCEPTED, OrderStatus.PREPARING, OrderStatus.READY_FOR_PICKUP)
-                val pendingOrders = orderRepository.findByDriverIsNullAndPendingDriverIsNullAndStatusInOrderByCreatedAtAsc(broadcastStatuses)
-                val nextOrder = pendingOrders.firstOrNull { canDriverServeOrder(driverProfile, it) }
-                if (nextOrder != null) {
-                    return listOf(mapToResponse(nextOrder))
-                }
-            }
         }
 
         return emptyList()

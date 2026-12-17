@@ -3,6 +3,7 @@ package com.thecode007.turboxpress.exception
 import com.thecode007.turboxpress.dto.BaseResponse
 import com.thecode007.turboxpress.dto.ErrorDetail
 import jakarta.servlet.http.HttpServletRequest
+import jakarta.servlet.http.HttpServletResponse
 import org.slf4j.LoggerFactory
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -14,6 +15,7 @@ import org.springframework.validation.FieldError
 import org.springframework.web.bind.MethodArgumentNotValidException
 import org.springframework.web.bind.annotation.ExceptionHandler
 import org.springframework.web.bind.annotation.RestControllerAdvice
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException
 
 @RestControllerAdvice
 class GlobalExceptionHandler {
@@ -197,11 +199,24 @@ class GlobalExceptionHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT).body(response)
     }
 
+    @ExceptionHandler(AsyncRequestNotUsableException::class)
+    fun handleAsyncRequestNotUsable(
+        ex: AsyncRequestNotUsableException,
+        request: HttpServletRequest
+    ) {
+        log.debug("Client aborted connection on [{} {}]: {}", request.method, request.requestURI, ex.message)
+    }
+
     @ExceptionHandler(Exception::class)
     fun handleGenericException(
         ex: Exception,
-        request: HttpServletRequest
-    ): ResponseEntity<BaseResponse<Nothing>> {
+        request: HttpServletRequest,
+        servletResponse: HttpServletResponse
+    ): ResponseEntity<BaseResponse<Nothing>>? {
+        if (servletResponse.isCommitted) {
+            log.warn("Exception occurred after response was already committed on [{} {}]: {}", request.method, request.requestURI, ex.message)
+            return null
+        }
         ex.printStackTrace() // Print the exact message and stacktrace to the console
         val stackTrace = ex.stackTraceToString()
         val response = BaseResponse.error<Nothing>(
